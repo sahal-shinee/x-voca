@@ -17,26 +17,36 @@ const messaging = firebase.messaging();
 
 // Handle background push notifications when tab is inactive or closed
 messaging.onBackgroundMessage((payload) => {
-  const title = payload?.notification?.title || payload?.data?.title || 'X-VOCA • Xion Regalia';
-  const body = payload?.notification?.body || payload?.data?.body || 'Ada pembaruan siaran baru!';
+  // Firebase Messaging SW SDK v10+ otomatis menampilkan `payload.notification` saat di background.
+  // Lewati pemanggilan manual showNotification jika `payload.notification` sudah ada agar tidak tampil 2x (mencegah Chrome spam warning).
+  if (payload?.notification) {
+    return;
+  }
+
+  const title = payload?.data?.title || 'X-VOCA • Xion Regalia';
+  const body = payload?.data?.body || 'Ada pembaruan siaran baru!';
   const targetUrl = payload?.fcmOptions?.link || payload?.data?.url || '/';
+  const uniqueTag = payload?.data?.tag || payload?.data?.type || 'xvoca-stream-alert';
 
   const notificationOptions = {
     body,
     icon: '/images/logo_xion.png',
     badge: '/images/logo_xion.png',
-    tag: payload?.data?.type || 'xvoca-stream-alert',
-    renotify: true,
+    tag: uniqueTag,
+    renotify: false,
     data: {
       url: targetUrl,
     },
   };
 
-  self.registration.showNotification(title, notificationOptions);
+  return self.registration.showNotification(title, notificationOptions);
 });
 
 // Open or focus website URL when user clicks the notification
 self.addEventListener('notificationclick', (event) => {
+  if (event.notification?.data?.FCM_MSG) {
+    return;
+  }
   event.notification.close();
   const targetUrl = event.notification?.data?.url || '/';
 

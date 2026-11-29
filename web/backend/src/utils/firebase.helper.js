@@ -462,26 +462,98 @@ const pushNotification = async ({ userId = 'default', type = 'SYSTEM_UPDATE', ti
 };
 
 /**
- * Simpan FCM token ke Firebase RTDB
- * Digunakan sebagai pengganti topic subscription (tidak butuh IAM permission khusus)
+ * Daftar topik FCM yang valid pada ekosistem X-VOCA.
+ */
+const VALID_FCM_TOPICS = new Set(['stream_alerts', 'creator_alerts']);
+
+/**
+ * Normalisasi nama topik FCM agar selalu valid ('stream_alerts' atau 'creator_alerts').
+ */
+const normalizeFcmTopic = (topic) => (
+  VALID_FCM_TOPICS.has(topic) ? topic : 'stream_alerts'
+);
+
+/**
+ * Membuat tag deterministik agar browser/OS melakukan deduplikasi untuk event yang sama.
+ */
+const buildNotificationTag = (topic, data = {}) => {
+  if (data.tag) return String(data.tag);
+  const entityId = data.gameId || data.collabId || data.scheduleId || data.todoId || '';
+  const typePart = String(data.type || topic || 'xvoca_alert').toLowerCase();
+  if (entityId) {
+    return `xvoca_${typePart}_${entityId}`;
+  }
+  const minuteBucket = Math.floor(Date.now() / 60000);
+  return `xvoca_${typePart}_${minuteBucket}`;
+};
+
+/**
+ * Menyusun payload pesan FCM seragam untuk pengiriman via token RTDB maupun topik FCM.
+ */
+const buildFcmMessagePayload = ({ topic, title, body, data = {} }) => {
+  const normalizedTopic = normalizeFcmTopic(topic);
+  const baseData = Object.fromEntries(
+    Object.entries(data || {}).map(([k, v]) => [String(k), String(v ?? '')])
+  );
+  const eventTag = buildNotificationTag(normalizedTopic, baseData);
+  const stringData = {
+    ...baseData,
+    topic: normalizedTopic,
+    tag: eventTag,
+  };
+
+  return {
+    notification: { title, body },
+    data: stringData,
+    webpush: {
+      headers: { Urgency: 'high' },
+      notification: {
+        title,
+        body,
+        icon: '/images/logo_xion.png',
+        badge: '/images/logo_xion.png',
+        tag: eventTag,
+        renotify: false,
+      },
+      fcmOptions: { link: stringData.url || '/' },
+    },
+    android: {
+      priority: 'high',
+      notification: {
+        channelId: 'xvoca_high_importance_channel',
+        priority: 'max',
+        sound: 'default',
+        defaultSound: true,
+        visibility: 'public',
+        tag: eventTag,
+      },
+    },
+  };
+};
+
+/**
+ * Simpan FCM token ke Firebase RTDB beserta topik langganannya.
  * @param {string} token - FCM registration token
+ * @param {string} topic - Topik langganan ('stream_alerts' | 'creator_alerts')
  * @returns {Promise<boolean>}
  */
-const saveFcmToken = async (token) => {
+const saveFcmToken = async (token, topic = 'stream_alerts') => {
   const db = getDb();
   if (!db) {
     console.warn('⚠️ RTDB tidak tersedia, token tidak disimpan');
     return false;
   }
   try {
+    const normalizedTopic = normalizeFcmTopic(topic);
     // Buat key aman dari 40 karakter pertama base64 token (hindari karakter invalid RTDB)
     const tokenKey = Buffer.from(token).toString('base64').slice(0, 40).replace(/[.#$[\]/]/g, '_');
     await db.ref(`/fcm_tokens/${tokenKey}`).set({
       token,
+      topic: normalizedTopic,
       savedAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     });
-    console.log(`✅ FCM: Token disimpan ke RTDB (/fcm_tokens/${tokenKey})`);
+    console.log(`✅ FCM: Token disimpan ke RTDB (/fcm_tokens/${tokenKey}) [topic=${normalizedTopic}]`);
     return true;
   } catch (err) {
     console.error('❌ saveFcmToken error:', err.message);
@@ -490,12 +562,12 @@ const saveFcmToken = async (token) => {
 };
 
 /**
- * Kirim push notification langsung ke semua token yang tersimpan di RTDB
- * Tidak membutuhkan permission cloudmessaging.topicSubscriptions.create
- * @param {{ title: string, body: string, data?: Record<string, string> }} payload
+ * Kirim push notification hanya ke token di RTDB yang berlangganan topik target.
+ * Token lama tanpa properti `topic` dianggap default 'stream_alerts' (viewer).
+ * @param {{ title: string, body: string, data?: Record<string, string>, topic?: string }} payload
  * @returns {Promise<boolean>}
  */
-const sendToAllTokens = async ({ title, body, data = {} }) => {
+const sendToAllTokens = async ({ title, body, data = {}, topic = 'stream_alerts' }) => {
   const db = getDb();
   const app = getFirebaseAdmin();
   if (!db || !app) {
@@ -504,6 +576,7 @@ const sendToAllTokens = async ({ title, body, data = {} }) => {
   }
 
   try {
+    const normalizedTopic = normalizeFcmTopic(topic);
     const snapshot = await db.ref('/fcm_tokens').once('value');
     const tokensObj = snapshot.val();
 
@@ -512,20 +585,22 @@ const sendToAllTokens = async ({ title, body, data = {} }) => {
       return true;
     }
 
-    const tokenEntries = Object.entries(tokensObj);
-    const tokens = tokenEntries.map(([, v]) => v.token).filter(Boolean);
+    // Filter hanya token yang cocok dengan topik target (legacy token tanpa topic => stream_alerts)
+    const matchingEntries = Object.entries(tokensObj).filter(([, v]) => {
+      if (!v || !v.token) return false;
+      const entryTopic = v.topic || 'stream_alerts';
+      return entryTopic === normalizedTopic;
+    });
 
-    if (tokens.length === 0) {
-      console.log('ℹ️ FCM: Tidak ada token valid di RTDB');
+    if (matchingEntries.length === 0) {
+      console.log(`ℹ️ FCM: Tidak ada token RTDB untuk topik "${normalizedTopic}"`);
       return true;
     }
 
-    console.log(`📤 FCM: Mengirim notifikasi ke ${tokens.length} device...`);
+    console.log(`📤 FCM: Mengirim notifikasi [${normalizedTopic}] ke ${matchingEntries.length} device...`);
 
     const messaging = typeof app.messaging === 'function' ? app.messaging() : getMessaging(app);
-    const stringData = Object.fromEntries(
-      Object.entries(data || {}).map(([k, v]) => [String(k), String(v ?? '')])
-    );
+    const basePayload = buildFcmMessagePayload({ topic: normalizedTopic, title, body, data });
 
     // FCM limit: max 500 token per request → batch jika lebih
     const BATCH_SIZE = 500;
@@ -533,34 +608,14 @@ const sendToAllTokens = async ({ title, body, data = {} }) => {
     let totalFail = 0;
     const invalidKeys = [];
 
-    for (let i = 0; i < tokens.length; i += BATCH_SIZE) {
-      const batchTokens = tokens.slice(i, i + BATCH_SIZE);
-      const batchKeys = tokenEntries.slice(i, i + BATCH_SIZE).map(([k]) => k);
+    for (let i = 0; i < matchingEntries.length; i += BATCH_SIZE) {
+      const batchEntries = matchingEntries.slice(i, i + BATCH_SIZE);
+      const batchTokens = batchEntries.map(([, v]) => v.token);
+      const batchKeys = batchEntries.map(([k]) => k);
 
       const message = {
         tokens: batchTokens,
-        notification: { title, body },
-        data: stringData,
-        webpush: {
-          headers: { Urgency: 'high' },
-          notification: {
-            title,
-            body,
-            icon: '/images/logo_xion.png',
-            badge: '/images/logo_xion.png',
-          },
-          fcmOptions: { link: stringData.url || '/' },
-        },
-        android: {
-          priority: 'high',
-          notification: {
-            channelId: 'xvoca_high_importance_channel',
-            priority: 'max',
-            sound: 'default',
-            defaultSound: true,
-            visibility: 'public',
-          },
-        },
+        ...basePayload,
       };
 
       const response = await messaging.sendEachForMulticast(message);
@@ -584,7 +639,7 @@ const sendToAllTokens = async ({ title, body, data = {} }) => {
       }
     }
 
-    console.log(`✅ FCM: Terkirim ke ${totalSuccess}/${tokens.length} device (gagal: ${totalFail})`);
+    console.log(`✅ FCM [${normalizedTopic}]: Terkirim ke ${totalSuccess}/${matchingEntries.length} device (gagal: ${totalFail})`);
 
     // Bersihkan token tidak valid dari RTDB secara async
     if (invalidKeys.length > 0) {
@@ -593,7 +648,7 @@ const sendToAllTokens = async ({ title, body, data = {} }) => {
       }).catch(() => {});
     }
 
-    return totalSuccess > 0 || tokens.length === 0;
+    return totalSuccess > 0 || matchingEntries.length === 0;
   } catch (err) {
     console.error('❌ sendToAllTokens error:', err.message);
     return false;
@@ -658,15 +713,15 @@ const unsubscribeTokenFromTopic = async (token, topic = 'stream_alerts') => {
 };
 
 /**
- * Subscribe token: simpan ke RTDB (Opsi B — tidak butuh IAM topic subscription permission)
+ * Subscribe token: simpan ke RTDB sesuai topik target ('stream_alerts' | 'creator_alerts').
  * @param {string} token - FCM registration token
- * @param {string} topic - Diabaikan (kompatibilitas), token disimpan ke RTDB
+ * @param {string} topic - Topik target
  */
 const subscribeTokenToTopic = async (token, topic = 'stream_alerts') => {
-  // Simpan token ke RTDB → primary approach tanpa butuh cloudmessaging.topicSubscriptions.create
-  const saved = await saveFcmToken(token);
+  const normalizedTopic = normalizeFcmTopic(topic);
+  const saved = await saveFcmToken(token, normalizedTopic);
   if (saved) {
-    console.log(`✅ FCM: Token berhasil disimpan ke RTDB (topic "${topic}" via RTDB storage)`);
+    console.log(`✅ FCM: Token berhasil disimpan ke RTDB (topic "${normalizedTopic}" via RTDB storage)`);
     return { success: true, response: { successCount: 1, failureCount: 0, errors: [] } };
   }
 
@@ -675,7 +730,7 @@ const subscribeTokenToTopic = async (token, topic = 'stream_alerts') => {
     const app = getFirebaseAdmin();
     if (!app) return { success: false, message: 'Firebase Admin SDK belum dikonfigurasi.' };
     const messaging = typeof app.messaging === 'function' ? app.messaging() : getMessaging(app);
-    const response = await messaging.subscribeToTopic(token, topic);
+    const response = await messaging.subscribeToTopic(token, normalizedTopic);
     return { success: response.successCount > 0, response };
   } catch (error) {
     console.error(`❌ FCM subscribeTokenToTopic fallback error:`, error.message);
@@ -684,35 +739,34 @@ const subscribeTokenToTopic = async (token, topic = 'stream_alerts') => {
 };
 
 /**
- * Kirim push notification ke semua subscriber (via RTDB tokens + topic fallback)
- * @param {string} topic - Target topic (digunakan sebagai fallback)
+ * Kirim push notification hanya ke subscriber topik target (RTDB token terfilter + FCM topic SDK).
+ * @param {string} topic - Target topic ('stream_alerts' | 'creator_alerts')
  * @param {{ title: string, body: string, data?: Record<string, string> }} payload
  */
 const sendTopicNotification = async (topic, { title, body, data = {} }) => {
-  const stringData = Object.fromEntries(
-    Object.entries(data || {}).map(([k, v]) => [String(k), String(v ?? '')])
-  );
+  const normalizedTopic = normalizeFcmTopic(topic);
+  const basePayload = buildFcmMessagePayload({ topic: normalizedTopic, title, body, data });
+  const stringData = basePayload.data;
 
-  // PRIMARY: Kirim langsung ke semua token tersimpan di RTDB
-  const sentToTokens = await sendToAllTokens({ title, body, data: stringData });
+  // PRIMARY (Web Push / RTDB token): Hanya kirim ke token yang topiknya sesuai
+  const sentToTokens = await sendToAllTokens({
+    title,
+    body,
+    data: stringData,
+    topic: normalizedTopic,
+  });
 
-  // FALLBACK: Coba kirim via topic juga (untuk device yang subscribe via cara lain)
+  // TOPIC BROADCAST (Mobile App Flutter SDK / topic subscribers):
+  // Tetap gunakan tag deterministik yang sama agar browser tidak menampilkan duplikat jika terdaftar ganda.
   try {
     const app = getFirebaseAdmin();
     if (app) {
       const messaging = typeof app.messaging === 'function' ? app.messaging() : getMessaging(app);
       await messaging.send({
-        topic,
-        notification: { title, body },
-        data: stringData,
-        webpush: {
-          headers: { Urgency: 'high' },
-          notification: { title, body, icon: '/images/logo_xion.png' },
-          fcmOptions: { link: stringData.url || '/' },
-        },
-        android: { priority: 'high' },
+        topic: normalizedTopic,
+        ...basePayload,
       });
-      console.log(`✅ FCM: Juga terkirim ke topic "${topic}"`);
+      console.log(`✅ FCM: Juga terkirim ke topic "${normalizedTopic}"`);
     }
   } catch (topicErr) {
     // Topic send gagal tidak masalah selama token-based send berhasil
@@ -722,7 +776,7 @@ const sendTopicNotification = async (topic, { title, body, data = {} }) => {
   // Tulis ke RTDB notification bell (in-app notification) khusus creator/host alerts
   // (Kecualikan alert khusus penonton seperti 'stream_alerts' / 'BROADCASTING_START' agar host tidak menerima notifikasi LIVE miliknya sendiri)
   const isViewerOnlyAlert =
-    topic === 'stream_alerts' ||
+    normalizedTopic === 'stream_alerts' ||
     String(stringData.type || '').toUpperCase() === 'BROADCASTING_START';
 
   if (!isViewerOnlyAlert) {
