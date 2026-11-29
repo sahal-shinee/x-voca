@@ -221,6 +221,28 @@ class _TodoScreenState extends ConsumerState<TodoScreen> {
             ),
           ],
         ),
+        actions: [
+          SizedBox(
+            width: 44,
+            height: 44,
+            child: IconButton(
+              tooltip: 'Segarkan Tugas',
+              icon: Icon(LucideIcons.refresh_cw, color: textSecondary, size: 18),
+              onPressed: () async {
+                HapticFeedback.lightImpact();
+                await ref.read(todoProvider.notifier).fetchTodos();
+                if (mounted) {
+                  _showFloatingToast(
+                    message: 'Daftar tugas berhasil disinkronkan.',
+                    isSuccess: true,
+                    icon: LucideIcons.check_check,
+                  );
+                }
+              },
+            ),
+          ),
+          const SizedBox(width: 8),
+        ],
       ),
       floatingActionButton: FloatingActionButton.extended(
         backgroundColor: AppColors.primary(isDark),
@@ -489,96 +511,129 @@ class _TodoScreenState extends ConsumerState<TodoScreen> {
             child: todoState.isLoading && allTodos.isEmpty
                 ? Center(child: CircularProgressIndicator(color: AppColors.primary(isDark)))
                 : todoState.error != null && allTodos.isEmpty
-                    ? Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(24.0),
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              const Icon(LucideIcons.circle_alert, color: AppColors.accentRed, size: 40),
-                              const SizedBox(height: 12),
-                              Text(
-                                'Gagal memuat daftar tugas',
-                                style: GoogleFonts.spaceGrotesk(
-                                  color: textPrimary,
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 15,
+                    ? RefreshIndicator(
+                        onRefresh: () async {
+                          HapticFeedback.lightImpact();
+                          await ref.read(todoProvider.notifier).fetchTodos();
+                        },
+                        color: AppColors.accentCyan,
+                        child: LayoutBuilder(
+                          builder: (context, constraints) => SingleChildScrollView(
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            child: ConstrainedBox(
+                              constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                              child: Center(
+                                child: Padding(
+                                  padding: const EdgeInsets.all(24.0),
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      const Icon(LucideIcons.circle_alert, color: AppColors.accentRed, size: 40),
+                                      const SizedBox(height: 12),
+                                      Text(
+                                        'Gagal memuat daftar tugas',
+                                        style: GoogleFonts.spaceGrotesk(
+                                          color: textPrimary,
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 15,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 8),
+                                      Text(
+                                        'Tarik ke bawah atau klik tombol untuk mencoba lagi.',
+                                        style: GoogleFonts.spaceGrotesk(
+                                          fontSize: 12,
+                                          color: textMuted,
+                                        ),
+                                        textAlign: TextAlign.center,
+                                      ),
+                                      const SizedBox(height: 16),
+                                      ElevatedButton.icon(
+                                        style: ElevatedButton.styleFrom(
+                                          backgroundColor: AppColors.primary(isDark),
+                                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                        ),
+                                        icon: Icon(LucideIcons.refresh_cw, size: 16, color: isDark ? Colors.black : Colors.white),
+                                        onPressed: () {
+                                          HapticFeedback.lightImpact();
+                                          ref.read(todoProvider.notifier).fetchTodos();
+                                        },
+                                        label: Text('Coba Lagi',
+                                            style: GoogleFonts.spaceGrotesk(
+                                              color: isDark ? Colors.black : Colors.white,
+                                              fontWeight: FontWeight.bold,
+                                            )),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
-                              const SizedBox(height: 16),
-                              ElevatedButton.icon(
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: AppColors.primary(isDark),
-                                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                                ),
-                                icon: Icon(LucideIcons.refresh_cw, size: 16, color: isDark ? Colors.black : Colors.white),
-                                onPressed: () {
-                                  HapticFeedback.lightImpact();
-                                  ref.read(todoProvider.notifier).fetchTodos();
-                                },
-                                label: Text('Coba Lagi',
-                                    style: GoogleFonts.spaceGrotesk(
-                                      color: isDark ? Colors.black : Colors.white,
-                                      fontWeight: FontWeight.bold,
-                                    )),
-                              ),
-                            ],
+                            ),
                           ),
                         ),
                       )
-                    : filteredTodos.isEmpty
-                        ? Center(
-                            child: Padding(
-                              padding: const EdgeInsets.all(24.0),
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Icon(LucideIcons.check_check, color: textMuted, size: 48),
-                                  const SizedBox(height: 14),
-                                  Text(
-                                    'Seluruh tugas telah diselesaikan',
-                                    style: GoogleFonts.spaceGrotesk(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.bold,
-                                      color: textPrimary,
+                    : RefreshIndicator(
+                        onRefresh: () async {
+                          HapticFeedback.lightImpact();
+                          await ref.read(todoProvider.notifier).fetchTodos();
+                          if (mounted) {
+                            _showFloatingToast(
+                              message: 'Daftar tugas berhasil disinkronkan.',
+                              isSuccess: true,
+                              icon: LucideIcons.check_check,
+                            );
+                          }
+                        },
+                        color: AppColors.accentCyan,
+                        child: filteredTodos.isEmpty
+                            ? LayoutBuilder(
+                                builder: (context, constraints) => SingleChildScrollView(
+                                  physics: const AlwaysScrollableScrollPhysics(),
+                                  child: ConstrainedBox(
+                                    constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                                    child: Center(
+                                      child: Padding(
+                                        padding: const EdgeInsets.all(24.0),
+                                        child: Column(
+                                          mainAxisAlignment: MainAxisAlignment.center,
+                                          children: [
+                                            Icon(LucideIcons.check_check, color: textMuted, size: 48),
+                                            const SizedBox(height: 14),
+                                            Text(
+                                              'Seluruh tugas telah diselesaikan',
+                                              style: GoogleFonts.spaceGrotesk(
+                                                fontSize: 15,
+                                                fontWeight: FontWeight.bold,
+                                                color: textPrimary,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 4),
+                                            Text(
+                                              'Tidak terdapat tugas pada filter atau kategori yang dipilih.\nTarik ke bawah untuk menyegarkan.',
+                                              style: GoogleFonts.spaceGrotesk(
+                                                fontSize: 12,
+                                                color: textMuted,
+                                              ),
+                                              textAlign: TextAlign.center,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
                                     ),
                                   ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    'Tidak terdapat tugas pada filter atau kategori yang dipilih.',
-                                    style: GoogleFonts.spaceGrotesk(
-                                      fontSize: 12,
-                                      color: textMuted,
-                                    ),
-                                    textAlign: TextAlign.center,
-                                  ),
-                                ],
+                                ),
+                              )
+                            : ListView.builder(
+                                physics: const AlwaysScrollableScrollPhysics(),
+                                padding: const EdgeInsets.only(left: 16, right: 16, top: 14, bottom: 84),
+                                itemCount: filteredTodos.length,
+                                itemBuilder: (context, index) {
+                                  final task = filteredTodos[index];
+                                  return _buildTodoCard(task, isDark);
+                                },
                               ),
-                            ),
-                          )
-                        : RefreshIndicator(
-                            onRefresh: () async {
-                              HapticFeedback.lightImpact();
-                              await ref.read(todoProvider.notifier).fetchTodos();
-                              if (mounted) {
-                                _showFloatingToast(
-                                  message: 'Daftar tugas berhasil disinkronkan.',
-                                  isSuccess: true,
-                                  icon: LucideIcons.check_check,
-                                );
-                              }
-                            },
-                            color: AppColors.accentCyan,
-                            child: ListView.builder(
-                              padding: const EdgeInsets.only(left: 16, right: 16, top: 14, bottom: 84),
-                              itemCount: filteredTodos.length,
-                              itemBuilder: (context, index) {
-                                final task = filteredTodos[index];
-                                return _buildTodoCard(task, isDark);
-                              },
-                            ),
-                          ),
+                      ),
           ),
         ],
       ),

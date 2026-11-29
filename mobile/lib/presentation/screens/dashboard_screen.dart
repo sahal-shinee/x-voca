@@ -627,6 +627,98 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
               },
             ),
           ),
+          // Tombol Refresh Sinkronisasi Semua Data
+          SizedBox(
+            width: 44,
+            height: 44,
+            child: IconButton(
+              tooltip: 'Segarkan Semua Data',
+              icon: Icon(LucideIcons.refresh_cw, color: textSecondary, size: 18),
+              onPressed: () async {
+                HapticFeedback.lightImpact();
+                await Future.wait([
+                  ref.read(todoProvider.notifier).fetchTodos(),
+                  ref.read(scheduleProvider.notifier).fetchSchedules(),
+                  ref.read(gameProvider.notifier).loadAllData(),
+                  ref.read(auditLogProvider.notifier).fetchLogs(),
+                  ref.read(youtubeProvider.notifier).fetchStats(),
+                ]);
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).clearSnackBars();
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      behavior: SnackBarBehavior.floating,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      content: Row(
+                        children: [
+                          const Icon(LucideIcons.circle_check, color: AppColors.accentEmerald, size: 18),
+                          const SizedBox(width: 8),
+                          Text(
+                            'Semua data berhasil diperbarui.',
+                            style: GoogleFonts.spaceGrotesk(fontSize: 12),
+                          ),
+                        ],
+                      ),
+                      duration: const Duration(seconds: 2),
+                    ),
+                  );
+                }
+              },
+            ),
+          ),
+          // Tombol Sinkronisasi / Segarkan Semua Data
+          SizedBox(
+            width: 44,
+            height: 44,
+            child: IconButton(
+              tooltip: 'Segarkan Semua Data',
+              icon: Icon(LucideIcons.refresh_cw, color: textSecondary, size: 18),
+              onPressed: () async {
+                HapticFeedback.lightImpact();
+                await Future.wait([
+                  ref.read(todoProvider.notifier).fetchTodos(),
+                  ref.read(scheduleProvider.notifier).fetchSchedules(),
+                  ref.read(gameProvider.notifier).loadAllData(),
+                  ref.read(auditLogProvider.notifier).fetchLogs(),
+                  ref.read(youtubeProvider.notifier).fetchStats(),
+                ]);
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).clearSnackBars();
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      behavior: SnackBarBehavior.floating,
+                      elevation: 6,
+                      backgroundColor: bgSurface,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        side: BorderSide(
+                          color: AppColors.accentEmerald.withValues(alpha: 0.6),
+                          width: 1.2,
+                        ),
+                      ),
+                      margin: const EdgeInsets.only(left: 16, right: 16, bottom: 16),
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                      duration: const Duration(seconds: 2),
+                      content: Row(
+                        children: [
+                          const Icon(LucideIcons.circle_check, color: AppColors.accentEmerald, size: 18),
+                          const SizedBox(width: 10),
+                          Text(
+                            'Semua data berhasil disinkronkan.',
+                            style: GoogleFonts.spaceGrotesk(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: textPrimary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                }
+              },
+            ),
+          ),
           // Lonceng Notifikasi Studio
           Consumer(
             builder: (ctx, ref, _) {

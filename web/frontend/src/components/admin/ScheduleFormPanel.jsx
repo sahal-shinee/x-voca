@@ -17,10 +17,12 @@ import {
   AlertCircle,
   CheckCircle2,
   CalendarDays,
-  Info
+  Info,
+  Sparkles
 } from 'lucide-react';
 import { youtubeAPI } from '../../services/api';
 import { getGames } from '../../services/gameService';
+import { collabRequestService } from '../../services/collabRequestService';
 import Toggle from '../common/Toggle';
 import CustomSelect from '../common/CustomSelect';
 import { useTheme } from '../../hooks/useTheme';
@@ -124,6 +126,11 @@ function ScheduleFormPanel({
   const [acceptedGames, setAcceptedGames] = useState([]);
   const [gamesLoading, setGamesLoading] = useState(false);
 
+  // Approved collaboration requests from community
+  const [approvedCollabs, setApprovedCollabs] = useState([]);
+  const [collabsLoading, setCollabsLoading] = useState(false);
+  const [selectedCollabId, setSelectedCollabId] = useState('');
+
   // Initialize form data when schedule changes or opens
   useEffect(() => {
     if (schedule) {
@@ -211,6 +218,49 @@ function ScheduleFormPanel({
 
     fetchAcceptedGames();
   }, [isOpen]);
+
+  // Fetch approved collab requests from community
+  useEffect(() => {
+    const fetchApprovedCollabs = async () => {
+      if (!isOpen) return;
+
+      setCollabsLoading(true);
+      try {
+        const response = await collabRequestService.getCollabRequests({ status: 'approved', limit: 50 });
+        const list = Array.isArray(response?.data?.data)
+          ? response.data.data
+          : Array.isArray(response?.data)
+          ? response.data
+          : [];
+        setApprovedCollabs(list);
+      } catch (err) {
+        console.warn('Error fetching approved collabs:', err);
+        setApprovedCollabs([]);
+      } finally {
+        setCollabsLoading(false);
+      }
+    };
+
+    fetchApprovedCollabs();
+  }, [isOpen]);
+
+  // Handle selecting an approved collab request from dropdown
+  const handleSelectApprovedCollab = (collabId) => {
+    setSelectedCollabId(collabId);
+    if (!collabId) return;
+
+    const collab = approvedCollabs.find((c) => String(c.id) === String(collabId));
+    if (collab) {
+      const cleanName = collab.requested_streamer_name ? `@${collab.requested_streamer_name.replace(/^@/, '')}` : '';
+      setFormData((prev) => ({
+        ...prev,
+        collab_guest: cleanName,
+        collab_social: collab.requested_streamer_social || prev.collab_social,
+        description: prev.description || (collab.message ? `Kolaborasi bersama ${cleanName}: ${collab.message}` : prev.description),
+      }));
+      setShowCollab(true);
+    }
+  };
 
   // Handle input change
   const handleChange = (e) => {
@@ -468,7 +518,7 @@ function ScheduleFormPanel({
           <form
             id="schedule-form"
             onSubmit={handleSubmit}
-            className={`${mobileTab === 'form' ? 'flex' : 'hidden'} lg:flex lg:col-span-7 flex-1 flex-col min-h-0 overflow-y-auto px-5 py-5 sm:px-7 sm:py-6 space-y-5 lg:border-r border-border-subtle overscroll-contain`}
+            className={`${mobileTab === 'form' ? 'flex' : 'hidden'} lg:flex lg:col-span-7 flex-1 flex-col min-h-0 overflow-y-auto px-5 py-5 sm:px-7 sm:py-6 space-y-4 lg:border-r border-border-subtle overscroll-contain [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:bg-white/20 [&::-webkit-scrollbar-thumb]:rounded-full hover:[&::-webkit-scrollbar-thumb]:bg-white/30`}
           >
             {/* Tautan YouTube Auto-Fill */}
             <div className="p-4 bg-bg-surface border border-border-subtle rounded-2xl space-y-3">
@@ -598,6 +648,143 @@ function ScheduleFormPanel({
               />
             </div>
 
+            {/* Kolaborasi Streamer (Pilihan Usulan Komunitas & Input Manual) - Diletakkan Strategis & Jelas */}
+            <div className={`p-4 rounded-2xl border transition-all space-y-3 ${
+              formData.collab_guest || isFromCollab
+                ? 'bg-accent-purple/5 border-accent-purple/50 shadow-xs ring-1 ring-accent-purple/20'
+                : 'bg-bg-surface border-border-subtle hover:border-accent-purple/40'
+            }`}>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <label className="text-xs font-semibold text-text-secondary flex items-center gap-2">
+                  <div className="w-6 h-6 rounded-lg bg-accent-purple/15 text-accent-purple flex items-center justify-center">
+                    <Users className="w-3.5 h-3.5" />
+                  </div>
+                  <span className="text-text-primary font-bold">Kolaborasi Streamer</span>
+                  <span className="text-[11px] text-accent-purple font-medium bg-accent-purple/10 border border-accent-purple/20 px-2 py-0.5 rounded-full">
+                    Opsional
+                  </span>
+                </label>
+
+                {formData.collab_guest ? (
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-semibold text-accent-purple bg-accent-purple/15 border border-accent-purple/30 px-2.5 py-0.5 rounded-full flex items-center gap-1">
+                      <Check className="w-3 h-3" />
+                      <span>Aktif: @{formData.collab_guest.replace(/^@/, '')}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedCollabId('');
+                        setFormData(prev => ({ ...prev, collab_guest: '', collab_social: '' }));
+                      }}
+                      className="text-[11px] text-text-muted hover:text-status-live transition-colors underline"
+                    >
+                      Hapus
+                    </button>
+                  </div>
+                ) : approvedCollabs.length > 0 ? (
+                  <span className="text-[11px] font-medium text-accent-purple bg-accent-purple/10 border border-accent-purple/20 px-2 py-0.5 rounded-md">
+                    {approvedCollabs.length} Usulan Siap Dipilih
+                  </span>
+                ) : (
+                  <span className="text-[11px] text-text-muted">Tidak wajib diisi</span>
+                )}
+              </div>
+
+              {/* Pilihan Cepat Usulan Disetujui (Quick Chips) */}
+              {approvedCollabs.length > 0 && (
+                <div className="pt-0.5">
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className="text-[11px] text-accent-purple font-medium flex items-center gap-1">
+                      <Sparkles className="w-3 h-3 text-accent-purple" />
+                      <span>Pilih Cepat Usulan Penonton:</span>
+                    </span>
+                    <span className="text-[10px] text-text-muted">Klik untuk langsung mengisi</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {approvedCollabs.map((collab) => {
+                      const cleanName = `@${collab.requested_streamer_name.replace(/^@/, '')}`;
+                      const isSelected = formData.collab_guest.toLowerCase() === cleanName.toLowerCase();
+                      return (
+                        <button
+                          key={collab.id}
+                          type="button"
+                          onClick={() => {
+                            if (isSelected) {
+                              setSelectedCollabId('');
+                              setFormData(prev => ({ ...prev, collab_guest: '', collab_social: '' }));
+                            } else {
+                              handleSelectApprovedCollab(String(collab.id));
+                            }
+                          }}
+                          className={`px-2.5 py-1 text-xs rounded-lg border transition-all flex items-center gap-1.5 ${
+                            isSelected
+                              ? 'bg-accent-purple text-white border-accent-purple font-semibold shadow-xs'
+                              : 'bg-bg-card border-border-subtle text-text-secondary hover:text-text-primary hover:border-accent-purple/40 hover:bg-bg-surface'
+                          }`}
+                        >
+                          <Sparkles className={`w-3 h-3 ${isSelected ? 'text-white' : 'text-accent-purple'}`} />
+                          <span>{cleanName}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Dropdown Selector & Manual Input Grid */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                <div className="min-w-0">
+                  <label className="text-[11px] font-medium text-text-secondary block mb-1.5">
+                    Pilih Dari Usulan Penonton
+                  </label>
+                  <CustomSelect
+                    value={selectedCollabId}
+                    onChange={handleSelectApprovedCollab}
+                    options={[
+                      { value: '', label: '-- Pilih Usulan Penonton --' },
+                      ...approvedCollabs.map((collab) => ({
+                        value: String(collab.id),
+                        label: `@${collab.requested_streamer_name.replace(/^@/, '')}${collab.requested_streamer_social ? ` (${collab.requested_streamer_social})` : ''}`,
+                        badge: 'Approved',
+                      }))
+                    ]}
+                    placeholder={collabsLoading ? 'Memuat usulan...' : 'Pilih usulan disetujui...'}
+                    disabled={collabsLoading}
+                  />
+                </div>
+
+                <div className="min-w-0">
+                  <label className="text-[11px] font-medium text-text-secondary block mb-1.5">
+                    Nama Streamer / VTuber Tamu
+                  </label>
+                  <input
+                    type="text"
+                    name="collab_guest"
+                    value={formData.collab_guest}
+                    onChange={handleChange}
+                    placeholder="@nama_streamer (atau ketik manual)"
+                    className="w-full px-3.5 py-2.5 bg-bg-input border border-border-subtle rounded-xl text-sm text-text-primary placeholder:text-text-muted focus:outline-none focus:border-accent-purple focus:ring-1 focus:ring-accent-purple/30 transition-colors"
+                  />
+                </div>
+              </div>
+
+              {/* Tautan Medsos / Kanal Tamu */}
+              <div className="pt-0.5">
+                <label className="text-[11px] font-medium text-text-secondary block mb-1.5">
+                  Tautan Medsos / Kanal Tamu (Opsional)
+                </label>
+                <input
+                  type="url"
+                  name="collab_social"
+                  value={formData.collab_social}
+                  onChange={handleChange}
+                  placeholder="https://youtube.com/@channel... (otomatis terisi jika memilih usulan)"
+                  className="w-full px-3.5 py-2.5 bg-bg-input border border-border-subtle rounded-xl text-sm text-text-primary placeholder:text-text-muted focus:outline-none focus:border-accent-purple focus:ring-1 focus:ring-accent-purple/30 transition-colors"
+                />
+              </div>
+            </div>
+
             {/* Jadwal Tayang & Presets */}
             <div className="p-4 bg-bg-surface border border-border-subtle rounded-xl space-y-3">
               <div className="flex items-center justify-between">
@@ -702,86 +889,7 @@ function ScheduleFormPanel({
               </div>
             </div>
 
-            {/* Kolaborasi Streamer (Collapsible) */}
-            <div className={`border rounded-2xl overflow-hidden transition-all ${
-              isFromCollab
-                ? 'border-accent-purple/40 bg-accent-purple/5'
-                : 'border-border-subtle bg-bg-surface'
-            }`}>
-              <button
-                type="button"
-                onClick={() => setShowCollab(!showCollab)}
-                className="w-full px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-bg-card-hover/40 transition-colors text-left"
-              >
-                <div className="flex items-center gap-3 min-w-0 flex-1">
-                  <div className="w-8 h-8 rounded-lg aspect-square shrink-0 bg-accent-purple/15 text-accent-purple flex items-center justify-center">
-                    <Users className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <span className="text-xs font-semibold text-text-primary block">
-                      Kolaborasi Streamer (Opsional)
-                    </span>
-                    <span className="text-[11px] text-text-muted block truncate">
-                      {formData.collab_guest ? `Tamu: @${formData.collab_guest.replace(/^@/, '')}` : 'Informasi guest creator atau streamer kolaborasi'}
-                    </span>
-                  </div>
-                </div>
 
-                <div className="flex items-center gap-2 shrink-0">
-                  {isFromCollab && (
-                    <span className="text-[10px] bg-accent-purple/15 border border-accent-purple/30 text-accent-purple px-2 py-0.5 rounded-full font-medium whitespace-nowrap">
-                      Dari Request
-                    </span>
-                  )}
-                  <ChevronDown
-                    className={`w-4 h-4 text-text-muted transition-transform duration-200 ${
-                      showCollab ? 'rotate-180' : ''
-                    }`}
-                  />
-                </div>
-              </button>
-
-              {showCollab && (
-                <div className="p-4 pt-2 space-y-3.5 border-t border-border-subtle/50 bg-bg-card/30">
-                  {isFromCollab && (
-                    <div className="flex items-start gap-2.5 p-3 bg-accent-purple/10 border border-accent-purple/20 rounded-xl">
-                      <Users className="w-4 h-4 text-accent-purple flex-shrink-0 mt-0.5" />
-                      <p className="text-[11px] text-accent-purple leading-relaxed">
-                        Data kolaborasi diisi otomatis dari usulan penonton. Anda dapat mengubahnya sebelum jadwal disimpan.
-                      </p>
-                    </div>
-                  )}
-
-                  <div>
-                    <label className="text-[11px] font-medium text-text-secondary mb-1.5 block">
-                      Nama Streamer Tamu
-                    </label>
-                    <input
-                      type="text"
-                      name="collab_guest"
-                      value={formData.collab_guest}
-                      onChange={handleChange}
-                      placeholder="@streamer"
-                      className="w-full px-3.5 py-2.5 bg-bg-input border border-border-subtle rounded-xl text-sm text-text-primary placeholder:text-text-muted focus:outline-none focus:border-accent-cyan"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="text-[11px] font-medium text-text-secondary mb-1.5 block">
-                      Tautan Media Sosial atau Kanal Tamu
-                    </label>
-                    <input
-                      type="url"
-                      name="collab_social"
-                      value={formData.collab_social}
-                      onChange={handleChange}
-                      placeholder="https://youtube.com/@channel..."
-                      className="w-full px-3.5 py-2.5 bg-bg-input border border-border-subtle rounded-xl text-sm text-text-primary placeholder:text-text-muted focus:outline-none focus:border-accent-cyan"
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
 
             {/* Pengaturan Hitung Mundur Fansite */}
             <div className="p-4 rounded-2xl bg-bg-surface border border-border-subtle space-y-3">

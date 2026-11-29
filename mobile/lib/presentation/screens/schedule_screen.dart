@@ -1903,6 +1903,12 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
     final guestName = collabGuestController.text.trim();
     final hasCollabData = guestName.isNotEmpty || collabSocialController.text.trim().isNotEmpty;
 
+    // Ambil daftar usulan kolaborasi yang sudah disetujui (Approved)
+    final collabState = ref.watch(collabProvider);
+    final approvedCollabs = collabState.requests
+        .where((c) => c.status.toLowerCase() == 'approved')
+        .toList();
+
     return Container(
       decoration: BoxDecoration(
         color: isExpanded
@@ -2005,11 +2011,13 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
                         Text(
                           guestName.isNotEmpty
                               ? 'Tamu: @${guestName.replaceAll('@', '')}'
+                              : approvedCollabs.isNotEmpty
+                              ? "Tersedia ${approvedCollabs.length} usulan disetujui • Ketuk untuk memilih"
                               : "Informasi guest creator atau streamer kolaborasi",
                           style: GoogleFonts.spaceMono(
                             fontSize: 10,
-                            color: guestName.isNotEmpty ? AppColors.accentPurple : textMuted,
-                            fontWeight: guestName.isNotEmpty ? FontWeight.bold : FontWeight.normal,
+                            color: (guestName.isNotEmpty || approvedCollabs.isNotEmpty) ? AppColors.accentPurple : textMuted,
+                            fontWeight: (guestName.isNotEmpty || approvedCollabs.isNotEmpty) ? FontWeight.bold : FontWeight.normal,
                           ),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -2064,6 +2072,89 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
                       ),
                     ),
                   ],
+                  if (approvedCollabs.isNotEmpty) ...[
+                    Row(
+                      children: [
+                        const Icon(LucideIcons.sparkles, size: 12, color: AppColors.accentPurple),
+                        const SizedBox(width: 6),
+                        Text(
+                          "PILIH USULAN DISETUJUI (${approvedCollabs.length})",
+                          style: GoogleFonts.spaceMono(
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                            letterSpacing: 0.8,
+                            color: AppColors.accentPurple,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    SizedBox(
+                      height: 34,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: approvedCollabs.length,
+                        separatorBuilder: (_, __) => const SizedBox(width: 8),
+                        itemBuilder: (context, idx) {
+                          final c = approvedCollabs[idx];
+                          final cleanName = '@${c.requestedStreamerName.replaceAll('@', '')}';
+                          final isSelected = collabGuestController.text.trim().toLowerCase() == cleanName.toLowerCase();
+                          return InkWell(
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              if (isSelected) {
+                                collabGuestController.clear();
+                                collabSocialController.clear();
+                              } else {
+                                collabGuestController.text = cleanName;
+                                if (c.requestedStreamerSocial != null && c.requestedStreamerSocial!.isNotEmpty) {
+                                  collabSocialController.text = c.requestedStreamerSocial!;
+                                }
+                              }
+                              setModalState(() {});
+                            },
+                            borderRadius: BorderRadius.circular(8),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: isSelected
+                                    ? AppColors.accentPurple.withValues(alpha: 0.25)
+                                    : (isDark ? bgInput : AppColors.bgSurfaceLight),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(
+                                  color: isSelected
+                                      ? AppColors.accentPurple
+                                      : borderSubtle,
+                                  width: isSelected ? 1.2 : 0.8,
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    isSelected ? LucideIcons.circle_check : LucideIcons.user_check,
+                                    size: 12,
+                                    color: isSelected ? AppColors.accentPurple : textMuted,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    cleanName,
+                                    style: GoogleFonts.spaceGrotesk(
+                                      fontSize: 11,
+                                      fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                                      color: isSelected ? textPrimary : textSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+
                   // Field 1: Nama Streamer Tamu
                   _buildSectionLabel("NAMA STREAMER / VTUBER TAMU", isDark),
                   const SizedBox(height: 6),
@@ -2262,8 +2353,12 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
     final collabGuestController = TextEditingController(text: initialGuest ?? "");
     final collabSocialController = TextEditingController(text: initialSocial ?? "");
 
+    final collabState = ref.read(collabProvider);
+    final hasApprovedCollabs = collabState.requests.any((c) => c.status.toLowerCase() == 'approved');
+
     bool isCollabExpanded = (initialGuest != null && initialGuest.isNotEmpty) ||
-        (initialSocial != null && initialSocial.isNotEmpty);
+        (initialSocial != null && initialSocial.isNotEmpty) ||
+        hasApprovedCollabs;
     final bool isFromRequest = initialGuest != null && initialGuest.isNotEmpty;
 
     String thumbnailMode = 'youtube'; // 'youtube' | 'upload' | 'url'

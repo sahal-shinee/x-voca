@@ -4,6 +4,7 @@ import { useTheme } from '../../hooks/useTheme';
 import {
   AlignLeft,
   Play,
+  Clock,
   Image as ImageIcon,
   Layers,
   Settings,
@@ -587,6 +588,30 @@ function ContentFormPanel({
               </div>
             </div>
 
+            {/* Detail jika Video Tunggal */}
+            {formData.content_type === 'video' && (
+              <div className="p-3.5 bg-bg-surface/50 border border-border-subtle/70 rounded-xl animate-fade-in space-y-1.5">
+                <label className="text-xs font-medium text-text-secondary flex items-center justify-between">
+                  <span className="flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5 text-accent-cyan" />
+                    <span>Durasi Video (Opsional)</span>
+                  </span>
+                  <span className="text-[11px] text-text-muted">Format fleksibel</span>
+                </label>
+                <input
+                  type="text"
+                  name="total_duration"
+                  value={formData.total_duration}
+                  onChange={handleChange}
+                  placeholder="Contoh: 45 Menit, 1 Jam 15 Menit, atau 10:30"
+                  className="w-full px-3.5 py-2 bg-bg-surface border border-border-subtle rounded-lg text-sm text-text-primary focus:outline-none focus:ring-1 focus:ring-accent-cyan placeholder:text-text-muted"
+                />
+                <p className="text-[11px] text-text-muted leading-relaxed">
+                  Durasi video akan ditampilkan sebagai penanda waktu pada kartu konten di portal penonton.
+                </p>
+              </div>
+            )}
+
             {/* Detail jika Playlist */}
             {formData.content_type === 'playlist' && (
               <div className="grid grid-cols-2 gap-3 p-3.5 bg-bg-surface/50 border border-border-subtle/70 rounded-xl animate-fade-in">
@@ -606,7 +631,7 @@ function ContentFormPanel({
                 </div>
                 <div>
                   <label className="text-xs font-medium text-text-secondary block mb-1.5">
-                    Estimasi Durasi
+                    Total Estimasi Durasi
                   </label>
                   <input
                     type="text"
