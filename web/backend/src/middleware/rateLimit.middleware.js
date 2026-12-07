@@ -26,10 +26,14 @@ class RateLimiter {
   constructor(options = {}) {
     this.windowMs = options.windowMs || 60000; // Durasi jendela waktu (default: 1 menit)
     this.max = options.max || 100;              // Kuota maksimal request per jendela waktu
+    this.skipSuccessfulRequests = Boolean(options.skipSuccessfulRequests);
     this.store = new Map();                     // Penyimpanan in-memory riwayat IP
 
     // Membersihkan entri yang sudah kedaluwarsa secara berkala agar tidak memakan RAM
-    setInterval(() => this.cleanup(), this.windowMs);
+    const timer = setInterval(() => this.cleanup(), this.windowMs);
+    if (typeof timer.unref === 'function') {
+      timer.unref();
+    }
   }
 
   /**
@@ -48,7 +52,17 @@ class RateLimiter {
    * Membuat identifier unik berdasarkan IP klien dan ID pengguna (jika login)
    */
   generateKey(req) {
-    const ip = req.ip || req.connection.remoteAddress || 'unknown';
+    const forwarded = req.headers?.['x-forwarded-for'];
+    const forwardedIp = typeof forwarded === 'string'
+      ? forwarded.split(',')[0].trim()
+      : null;
+    const ip =
+      req.ip ||
+      forwardedIp ||
+      req.headers?.['x-real-ip'] ||
+      req.socket?.remoteAddress ||
+      req.connection?.remoteAddress ||
+      'unknown';
     const userId = req.userId ? `_user_${req.userId}` : '';
     return `${ip}${userId}`;
   }
@@ -60,28 +74,27 @@ class RateLimiter {
     return (req, res, next) => {
       const key = this.generateKey(req);
       const now = Date.now();
-      const record = this.store.get(key);
+      let record = this.store.get(key);
 
-      // Kunjungan pertama dari IP ini: inisialisasi hitungan = 1
-      if (!record) {
-        this.store.set(key, {
+      // Kunjungan pertama dari IP ini atau jendela waktu sudah lewat: reset hitungan = 1
+      if (!record || now > record.resetTime) {
+        record = {
           count: 1,
           resetTime: now + this.windowMs
-        });
-        return next();
+        };
+        this.store.set(key, record);
+      } else {
+        record.count++;
       }
 
-      // Jika jendela waktu sudah kedaluwarsa, reset hitungan kembali ke 1
-      if (now > record.resetTime) {
-        this.store.set(key, {
-          count: 1,
-          resetTime: now + this.windowMs
+      // Untuk limiter login (anti brute-force), jangan hitung login yang berhasil (< 400)
+      if (this.skipSuccessfulRequests && typeof res.on === 'function') {
+        res.on('finish', () => {
+          if (res.statusCode >= 200 && res.statusCode < 400 && record.count > 0) {
+            record.count = Math.max(0, record.count - 1);
+          }
         });
-        return next();
       }
-
-      // Tambah hitungan request
-      record.count++;
 
       // Sisipkan header transparan untuk menginformasikan sisa kuota ke klien
       res.set({
@@ -116,10 +129,11 @@ const voteLimiter = new RateLimiter({
   max: 10
 });
 
-// 3. Limiter Autentikasi Login: mencegah brute-force kata sandi
+// 3. Limiter Autentikasi Login: mencegah brute-force (hanya menghitung percobaan gagal)
 const authLimiter = new RateLimiter({
   windowMs: 900000, // 15 menit
-  max: process.env.NODE_ENV === 'production' ? 10 : 100
+  max: process.env.NODE_ENV === 'production' ? 15 : 100,
+  skipSuccessfulRequests: true
 });
 
 // 4. Limiter Pengajuan Kolaborasi: maksimal 5 request per 10 menit
