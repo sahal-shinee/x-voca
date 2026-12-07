@@ -36,7 +36,8 @@ const { updateNextSchedule, clearNextSchedule } = require('../utils/firebase.hel
  */
 const login = async (req, res) => {
   try {
-    const { email, password } = req.body;
+    const { email, password, remember_me, keep_session } = req.body;
+    const rememberMe = Boolean(remember_me ?? keep_session ?? false);
 
     // 1. Validasi input wajib terisi
     if (!email || !password) {
@@ -73,14 +74,16 @@ const login = async (req, res) => {
       });
     }
 
-    // 4. Terbitkan token JWT yang berlaku selama 24 jam
-    const { token } = generateToken(user);
+    // 4. Terbitkan token JWT (30 hari jika remember_me/keep_session aktif, atau 24 jam)
+    const { token, expiresIn } = generateToken(user, { rememberMe });
 
     // Kembalikan token dan profil user (tanpa atribut password_hash)
     return res.status(200).json({
       success: true,
       data: {
         token,
+        expiresIn,
+        remember_me: rememberMe,
         user: {
           id: user.id,
           name: user.name,
@@ -100,6 +103,48 @@ const login = async (req, res) => {
       success: false,
       data: null,
       message: 'Terjadi kesalahan saat login.'
+    });
+  }
+};
+
+/**
+ * Endpoint: POST /api/auth/refresh (Protected)
+ * Memperbarui masa berlaku token JWT secara diam-diam (sliding session) selama sesi masih valid
+ */
+const refreshToken = async (req, res) => {
+  try {
+    const user = req.user;
+    const rememberMe = req.body?.remember_me !== undefined
+      ? Boolean(req.body.remember_me)
+      : Boolean(req.tokenData?.rememberMe);
+
+    const { token, expiresIn } = generateToken(user, { rememberMe });
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        token,
+        expiresIn,
+        remember_me: rememberMe,
+        user: {
+          id: user.id,
+          name: user.name,
+          email: user.email,
+          role: user.role,
+          avatar_url: user.avatar_url,
+          rig_name: user.rig_name,
+          rig_version: user.rig_version,
+          is_broadcasting: user.is_broadcasting
+        }
+      },
+      message: 'Token sesi berhasil diperbarui.'
+    });
+  } catch (error) {
+    console.error('Refresh token error:', error);
+    return res.status(500).json({
+      success: false,
+      data: null,
+      message: 'Terjadi kesalahan saat memperbarui sesi.'
     });
   }
 };
@@ -353,6 +398,7 @@ const changePassword = async (req, res) => {
 
 module.exports = {
   login,
+  refreshToken,
   getMe,
   toggleBroadcasting,
   updateProfile,

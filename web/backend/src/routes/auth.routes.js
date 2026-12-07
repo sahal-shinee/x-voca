@@ -16,6 +16,9 @@ const { authLimiter } = require('../middleware/rateLimit.middleware');
 // POST /api/auth/login - User login
 router.post('/login', authLimiter.middleware(), authController.login);
 
+// POST /api/auth/refresh - Refresh active JWT session (protected)
+router.post('/refresh', authMiddleware, authController.refreshToken);
+
 // GET /api/auth/me - Get current user info (protected)
 router.get('/me', authMiddleware, authController.getMe);
 

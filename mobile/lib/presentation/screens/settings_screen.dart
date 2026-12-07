@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/config/env.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/models/user_model.dart';
+import '../../data/services/auth_service.dart';
 import '../../data/services/notification_service.dart';
 import '../providers/auth_provider.dart';
 import '../providers/theme_provider.dart';
@@ -409,9 +410,228 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
   }
 
+  /// Dialog konfirmasi kata sandi sekali sebelum mengaktifkan Login Cepat Biometrik.
+  Future<void> _showEnableBiometricDialog(
+    BuildContext context,
+    String userEmail,
+    String biometricLabel,
+  ) async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    HapticFeedback.lightImpact();
+    final passwordCtrl = TextEditingController();
+    bool obscure = true;
+    bool isSubmitting = false;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        final isDark = Theme.of(ctx).brightness == Brightness.dark;
+        final bgSurface = isDark ? AppColors.bgSurface : AppColors.bgSurfaceLight;
+        final bgInput = isDark ? AppColors.bgInput : AppColors.bgInputLight;
+        final textPrimary = isDark ? AppColors.textPrimary : AppColors.textPrimaryLight;
+        final textSecondary = isDark ? AppColors.textSecondary : AppColors.textSecondaryLight;
+        final textMuted = isDark ? AppColors.textMuted : AppColors.textMutedLight;
+        final borderSubtle = isDark ? AppColors.borderSubtle : AppColors.borderSubtleLight;
+
+        return StatefulBuilder(
+          builder: (dialogCtx, setDialogState) {
+            return AlertDialog(
+              backgroundColor: bgSurface,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+                side: BorderSide(color: borderSubtle),
+              ),
+              title: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(6),
+                    decoration: BoxDecoration(
+                      color: AppColors.primary(isDark).withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Icon(
+                      biometricLabel == 'Face ID'
+                          ? LucideIcons.scan_face
+                          : LucideIcons.fingerprint_pattern,
+                      color: AppColors.primary(isDark),
+                      size: 18,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Aktifkan $biometricLabel',
+                      style: GoogleFonts.spaceGrotesk(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 16,
+                        color: textPrimary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Masukkan kata sandi akun ($userEmail) sekali untuk menyimpan kredensial login cepat secara terenkripsi di perangkat.',
+                    style: GoogleFonts.spaceGrotesk(
+                      color: textSecondary,
+                      fontSize: 12.5,
+                      height: 1.4,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    'KATA SANDI AKUN *',
+                    style: GoogleFonts.spaceMono(
+                      fontSize: 10,
+                      color: textSecondary,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  TextField(
+                    controller: passwordCtrl,
+                    obscureText: obscure,
+                    enabled: !isSubmitting,
+                    onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
+                    style: GoogleFonts.spaceGrotesk(color: textPrimary, fontSize: 13),
+                    decoration: InputDecoration(
+                      hintText: '••••••••',
+                      hintStyle: GoogleFonts.spaceGrotesk(color: textMuted, fontSize: 12),
+                      filled: true,
+                      fillColor: bgInput,
+                      suffixIcon: IconButton(
+                        icon: Icon(
+                          obscure ? LucideIcons.eye_off : LucideIcons.eye,
+                          size: 18,
+                          color: textSecondary,
+                        ),
+                        onPressed: () => setDialogState(() => obscure = !obscure),
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        borderSide: BorderSide(color: borderSubtle),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        borderSide: BorderSide(color: borderSubtle),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        borderSide: BorderSide(color: AppColors.primary(isDark), width: 1.2),
+                      ),
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                    ),
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: isSubmitting
+                      ? null
+                      : () {
+                          HapticFeedback.selectionClick();
+                          Navigator.pop(dialogCtx);
+                        },
+                  child: Text('Batal', style: GoogleFonts.spaceMono(color: textMuted)),
+                ),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.primary(isDark),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  ),
+                  onPressed: isSubmitting
+                      ? null
+                      : () async {
+                          final pwd = passwordCtrl.text;
+                          if (pwd.isEmpty) {
+                            _showFloatingToast(
+                              message: 'Kata sandi wajib diisi untuk verifikasi.',
+                              isSuccess: false,
+                            );
+                            return;
+                          }
+                          FocusManager.instance.primaryFocus?.unfocus();
+                          setDialogState(() => isSubmitting = true);
+
+                          try {
+                            final result = await ref
+                                .read(biometricProvider.notifier)
+                                .enableQuickLoginFromSettings(
+                                  email: userEmail,
+                                  password: pwd,
+                                );
+
+                            if (dialogCtx.mounted && result.success) {
+                              Navigator.pop(dialogCtx);
+                            } else if (dialogCtx.mounted) {
+                              setDialogState(() => isSubmitting = false);
+                            }
+
+                            if (result.success) {
+                              _showFloatingToast(
+                                message: 'Login cepat $biometricLabel berhasil diaktifkan.',
+                                isSuccess: true,
+                                icon: LucideIcons.fingerprint_pattern,
+                              );
+                            } else if (!result.canceled) {
+                              _showFloatingToast(
+                                message: result.errorMessage ?? 'Verifikasi biometrik gagal.',
+                                isSuccess: false,
+                              );
+                            }
+                          } on InvalidBiometricCredentialsException {
+                            if (dialogCtx.mounted) setDialogState(() => isSubmitting = false);
+                            _showFloatingToast(
+                              message: 'Kata sandi salah. Silakan periksa kembali.',
+                              isSuccess: false,
+                            );
+                          } catch (e) {
+                            if (dialogCtx.mounted) setDialogState(() => isSubmitting = false);
+                            _showFloatingToast(
+                              message: e.toString().replaceAll('Exception: ', ''),
+                              isSuccess: false,
+                            );
+                          }
+                        },
+                  child: isSubmitting
+                      ? SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: isDark ? Colors.black : Colors.white,
+                          ),
+                        )
+                      : Text(
+                          'Verifikasi',
+                          style: GoogleFonts.spaceMono(
+                            color: isDark ? Colors.black : Colors.white,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+    // Tunda dispose sebentar agar animasi penutupan dialog selesai tanpa mengakses controller yang sudah disposed
+    Future<void>.delayed(
+      const Duration(milliseconds: 300),
+      passwordCtrl.dispose,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final authState = ref.watch(authProvider);
+    final bioState = ref.watch(biometricProvider);
     final user = authState.value;
     final themeMode = ref.watch(themeProvider);
 
@@ -754,7 +974,146 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
           const SizedBox(height: 20),
 
-          // 3. SISTEM & KONEKSI BACKEND
+          // 3. KEAMANAN BIOMETRIK (FINGERPRINT / FACE ID)
+          _buildSectionHeader('KEAMANAN BIOMETRIK', isDark),
+          const SizedBox(height: 10),
+          Container(
+            decoration: BoxDecoration(
+              color: bgSurface,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: borderSubtle),
+            ),
+            child: Column(
+              children: [
+                SwitchListTile(
+                  secondary: Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: AppColors.primary(isDark).withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Icon(
+                      bioState.biometricLabel == 'Face ID'
+                          ? LucideIcons.scan_face
+                          : LucideIcons.fingerprint_pattern,
+                      color: AppColors.primary(isDark),
+                      size: 18,
+                    ),
+                  ),
+                  title: Text(
+                    'Login Cepat ${bioState.biometricLabel}',
+                    style: GoogleFonts.spaceGrotesk(
+                      fontSize: 13,
+                      fontWeight: FontWeight.bold,
+                      color: textPrimary,
+                    ),
+                  ),
+                  subtitle: Text(
+                    !bioState.isDeviceSupported
+                        ? 'Perangkat belum mendukung biometrik / kunci layar'
+                        : bioState.quickLoginEnabled
+                            ? 'Aktif untuk ${bioState.savedEmail ?? userEmail}'
+                            : 'Masuk di halaman login tanpa mengetik kata sandi',
+                    style: GoogleFonts.spaceMono(
+                      fontSize: 10,
+                      color: textSecondary,
+                    ),
+                  ),
+                  value: bioState.quickLoginEnabled,
+                  activeThumbColor: AppColors.primary(isDark),
+                  onChanged: (val) async {
+                    HapticFeedback.selectionClick();
+                    if (val) {
+                      if (!bioState.isDeviceSupported) {
+                        _showFloatingToast(
+                          message: 'Aktifkan sidik jari, Face ID, atau kunci layar HP terlebih dahulu.',
+                          isSuccess: false,
+                        );
+                        return;
+                      }
+                      await _showEnableBiometricDialog(
+                        context,
+                        userEmail,
+                        bioState.biometricLabel,
+                      );
+                    } else {
+                      final confirm = await _showConfirmDialog(
+                        title: 'Nonaktifkan Login Cepat?',
+                        content:
+                            'Kredensial tersimpan di perangkat akan dihapus sehingga login berikutnya memerlukan email dan kata sandi manual.',
+                        confirmText: 'Nonaktifkan',
+                        confirmColor: AppColors.accentRed,
+                        icon: LucideIcons.fingerprint_pattern,
+                      );
+                      if (!confirm) return;
+                      await ref.read(biometricProvider.notifier).disableQuickLogin();
+                      _showFloatingToast(
+                        message: 'Login cepat biometrik dinonaktifkan.',
+                        isSuccess: true,
+                      );
+                    }
+                  },
+                ),
+                Divider(color: borderSubtle, height: 1),
+                SwitchListTile(
+                  secondary: Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: AppColors.secondary(isDark).withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Icon(
+                      LucideIcons.shield_check,
+                      color: AppColors.secondary(isDark),
+                      size: 18,
+                    ),
+                  ),
+                  title: Text(
+                    'Kunci Aplikasi (App Lock)',
+                    style: GoogleFonts.spaceGrotesk(
+                      fontSize: 13,
+                      fontWeight: FontWeight.bold,
+                      color: textPrimary,
+                    ),
+                  ),
+                  subtitle: Text(
+                    !bioState.isDeviceSupported
+                        ? 'Perangkat belum mendukung biometrik / kunci layar'
+                        : 'Minta verifikasi ${bioState.biometricLabel} saat membuka aplikasi',
+                    style: GoogleFonts.spaceMono(
+                      fontSize: 10,
+                      color: textSecondary,
+                    ),
+                  ),
+                  value: bioState.appLockEnabled,
+                  activeThumbColor: AppColors.primary(isDark),
+                  onChanged: (val) async {
+                    HapticFeedback.selectionClick();
+                    final result = await ref
+                        .read(biometricProvider.notifier)
+                        .toggleAppLock(val);
+                    if (result.success) {
+                      _showFloatingToast(
+                        message: val
+                            ? 'Kunci aplikasi biometrik diaktifkan.'
+                            : 'Kunci aplikasi biometrik dinonaktifkan.',
+                        isSuccess: true,
+                        icon: LucideIcons.shield_check,
+                      );
+                    } else if (!result.canceled) {
+                      _showFloatingToast(
+                        message: result.errorMessage ?? 'Gagal mengubah kunci aplikasi.',
+                        isSuccess: false,
+                      );
+                    }
+                  },
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 20),
+
+          // 4. SISTEM & KONEKSI BACKEND
           _buildSectionHeader('SISTEM & KONEKSI BACKEND', isDark),
           const SizedBox(height: 10),
           Container(

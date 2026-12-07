@@ -62,11 +62,13 @@ class ApiService {
           // Cetak detail error ke logcat/console debug
           _logDetailedDioError(error);
 
-          // Jika status HTTP 401 (Unauthorized / Token Kadaluarsa)
-          if (error.response?.statusCode == 401) {
+          // Jika status HTTP 401 (Unauthorized / Token Kadaluarsa) pada endpoint non-login
+          final isLoginRequest = error.requestOptions.path.contains('/auth/login');
+          if (error.response?.statusCode == 401 && !isLoginRequest) {
             // Bersihkan data otentikasi lokal agar user dapat login ulang
             await _storage.delete(key: 'xvoca_token');
             await _storage.delete(key: 'xvoca_user_id');
+            await _storage.delete(key: 'xvoca_user_cache');
             return handler.next(error);
           }
 

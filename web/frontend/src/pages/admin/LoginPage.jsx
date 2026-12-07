@@ -12,6 +12,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { getRememberMePreference } from '../../utils/authStorage';
 
 // ========== GATE VISUAL DATA ==========
 
@@ -51,6 +52,7 @@ function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [rememberMe, setRememberMe] = useState(() => getRememberMePreference());
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [expiredMessage, setExpiredMessage] = useState('');
@@ -87,12 +89,16 @@ function LoginPage() {
     e.preventDefault();
     setError('');
     setExpiredMessage('');
+    // Pastikan tipe input password kembali ke 'password' saat submit agar browser Password Manager dapat menangkap & menawarkan "Save Password"
+    if (showPassword) {
+      setShowPassword(false);
+    }
     // 2. Aktifkan status loading (mengubah animasi roda radar menjadi 'VERIFYING...')
     setLoading(true);
 
     try {
       // 3. Panggil fungsi `login` dari AuthContext (mengirim POST /api/auth/login)
-      const result = await login(email, password);
+      const result = await login(email, password, rememberMe);
 
       if (result.success) {
         // 4. Jika login berhasil, arahkan admin ke Dashboard Studio atau halaman asal sebelum terlempar
@@ -288,7 +294,7 @@ function LoginPage() {
           )}
 
           {/* Form Asli yang Disukai User */}
-          <form onSubmit={handleSubmit} className="space-y-6">
+          <form onSubmit={handleSubmit} method="post" autoComplete="on" className="space-y-6">
             {/* Email Field */}
             <div>
               <label htmlFor="email" className="block text-xs font-mono text-text-secondary uppercase tracking-wider mb-2">
@@ -302,6 +308,7 @@ function LoginPage() {
                 </span>
                 <input
                   id="email"
+                  name="email"
                   type="email"
                   value={email}
                   onChange={(e) => {
@@ -311,7 +318,7 @@ function LoginPage() {
                   onBlur={(e) => setEmailInvalid(e.target.value !== '' && !e.target.validity.valid)}
                   placeholder="Masukkan alamat email..."
                   required
-                  autoComplete="email"
+                  autoComplete="username"
                   inputMode="email"
                   spellCheck={false}
                   readOnly={loading}
@@ -350,6 +357,7 @@ function LoginPage() {
                 </span>
                 <input
                   id="password"
+                  name="password"
                   type={showPassword ? 'text' : 'password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
@@ -381,6 +389,30 @@ function LoginPage() {
                   )}
                 </button>
               </div>
+            </div>
+
+            {/* Opsi Tetap Masuk (Remember Me) */}
+            <div className="flex items-center justify-between gap-2 pt-0.5">
+              <label
+                htmlFor="remember-me"
+                className="inline-flex items-center gap-2.5 cursor-pointer select-none group"
+              >
+                <input
+                  id="remember-me"
+                  name="rememberMe"
+                  type="checkbox"
+                  checked={rememberMe}
+                  onChange={(e) => setRememberMe(e.target.checked)}
+                  disabled={loading}
+                  className="w-4 h-4 rounded border border-border-subtle bg-bg-base text-accent-cyan accent-[#7ee0d2] focus:ring-2 focus:ring-accent-cyan/40 cursor-pointer"
+                />
+                <span className="text-xs text-text-secondary group-hover:text-text-primary transition-colors">
+                  Tetap masuk di perangkat ini
+                </span>
+              </label>
+              <span className="text-[10px] font-mono text-text-muted uppercase tracking-wider">
+                {rememberMe ? '30 HARI' : 'SESI TAB'}
+              </span>
             </div>
 
             {/* Submit Button Asli */}

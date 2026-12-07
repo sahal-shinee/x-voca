@@ -21,6 +21,19 @@
 
 import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { authAPI } from '../services/api';
+import {
+  clearAuthToken,
+  decodeTokenPayload,
+  getAuthToken,
+  isPersistentToken,
+  setAuthToken,
+  setRememberMePreference,
+} from '../utils/authStorage';
+
+// Batas maksimum delay setTimeout di browser (2^31 - 1 ms ≈ 24,8 hari) agar timer tidak overflow ke 1ms
+const MAX_TIMEOUT_MS = 2147483000;
+// Perpanjang token otomatis di background jika sisa umur token kurang dari 7 hari
+const REFRESH_THRESHOLD_SEC = 7 * 24 * 60 * 60;
 
 // Inisialisasi React Context untuk Autentikasi
 const AuthContext = createContext(null);
@@ -36,36 +49,13 @@ export function AuthProvider({ children }) {
   const [tokenExpiresAt, setTokenExpiresAt] = useState(null);
   // Ref: menyimpan referensi ID setTimeout agar timer auto-logout dapat di-reset atau dibersihkan
   const logoutTimerRef = useRef(null);
+  const setLogoutTimerRef = useRef(null);
 
   /**
    * Helper: decodeToken
    * Mendekode payload JWT di sisi klien (Base64 URL Decode) tanpa perlu request ke backend
    */
-  const decodeToken = (token) => {
-    try {
-      // JWT terdiri dari 3 bagian yang dipisahkan titik: Header.Payload.Signature
-      // Kita ambil bagian tengah (index 1) yang merupakan Payload data
-      const base64Url = token.split('.')[1];
-      const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
-      const jsonPayload = decodeURIComponent(
-        atob(base64)
-          .split('')
-          .map((c) => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
-          .join('')
-      );
-      const payload = JSON.parse(jsonPayload);
-      return {
-        exp: payload.exp,     // Waktu kedaluwarsa token (detik)
-        iat: payload.iat,     // Waktu token diterbitkan
-        id: payload.id,       // User ID
-        email: payload.email, // Email admin
-        role: payload.role,   // Role akses
-      };
-    } catch (error) {
-      console.error('Failed to decode token:', error);
-      return null;
-    }
-  };
+  const decodeToken = useCallback((token) => decodeTokenPayload(token), []);
 
   /**
    * Helper: isTokenExpired
@@ -79,11 +69,11 @@ export function AuthProvider({ children }) {
 
   /**
    * Fungsi: performLogout
-   * Eksekusi pembersihan sesi: hapus token dari localStorage, reset state, dan alihkan URL
+   * Eksekusi pembersihan sesi: hapus token dari storage, reset state, dan alihkan URL bila di rute admin
    */
-  const performLogout = useCallback(() => {
-    // 1. Hapus token dari browser storage
-    localStorage.removeItem('xvoca_admin_token');
+  const performLogout = useCallback(({ redirect = true } = {}) => {
+    // 1. Hapus token dari localStorage dan sessionStorage
+    clearAuthToken();
     // 2. Kosongkan seluruh state autentikasi React
     setUser(null);
     setIsAuthenticated(false);
@@ -93,8 +83,11 @@ export function AuthProvider({ children }) {
       clearTimeout(logoutTimerRef.current);
       logoutTimerRef.current = null;
     }
-    // 4. Alihkan halaman ke formulir login admin
-    window.location.href = '/admin/login';
+    // 4. Alihkan halaman ke formulir login admin hanya jika berada di rute admin (bukan /admin/login)
+    const currentPath = window.location.pathname;
+    if (redirect && currentPath.startsWith('/admin') && currentPath !== '/admin/login') {
+      window.location.href = '/admin/login';
+    }
   }, []);
 
   /**
@@ -114,57 +107,98 @@ export function AuthProvider({ children }) {
     const expiryTime = expiresAt * 1000;
     const timeUntilExpiry = expiryTime - now;
 
-    // Pasang alarm timer logout 1 detik sebelum token benar-benar kedaluwarsa
-    if (timeUntilExpiry > 1000) {
-      logoutTimerRef.current = setTimeout(() => {
-        console.log('Token expired, logging out otomatis...');
-        performLogout();
-      }, timeUntilExpiry - 1000);
-    } else if (timeUntilExpiry > 0) {
-      // Jika waktu tersisa kurang dari 1 detik, logout seketika
-      logoutTimerRef.current = setTimeout(() => {
-        console.log('Token expired, logging out...');
-        performLogout();
-      }, timeUntilExpiry);
+    if (timeUntilExpiry <= 0) {
+      performLogout();
+      return;
     }
+
+    // Jika masa berlaku > 24,8 hari, pecah timer agar tidak overflow 32-bit integer di browser
+    if (timeUntilExpiry > MAX_TIMEOUT_MS) {
+      logoutTimerRef.current = setTimeout(() => {
+        setLogoutTimerRef.current?.(expiresAt);
+      }, MAX_TIMEOUT_MS);
+      return;
+    }
+
+    // Pasang alarm timer logout 1 detik sebelum token benar-benar kedaluwarsa
+    const delay = timeUntilExpiry > 1000 ? timeUntilExpiry - 1000 : timeUntilExpiry;
+    logoutTimerRef.current = setTimeout(() => {
+      console.log('Token expired, logging out otomatis...');
+      performLogout();
+    }, delay);
   }, [performLogout]);
+
+  useEffect(() => {
+    setLogoutTimerRef.current = setLogoutTimer;
+  }, [setLogoutTimer]);
 
   /**
    * Fungsi: validateToken
    * Mengirim request ke backend `GET /api/auth/me` untuk memverifikasi keabsahan token di database
+   * serta memperpanjang token otomatis (sliding refresh) bila Remember Me aktif dan sisa waktu < 7 hari.
    */
   const validateToken = useCallback(async (token) => {
     try {
       const response = await authAPI.getMe();
       if (response.data.success) {
-        const userData = response.data.data;
+        let userData = response.data.data;
+        let activeToken = token;
+        let decoded = decodeToken(activeToken);
+
+        const secondsRemaining = decoded?.exp
+          ? decoded.exp - Math.floor(Date.now() / 1000)
+          : 0;
+        const shouldRefresh =
+          (decoded?.rememberMe || isPersistentToken()) &&
+          secondsRemaining > 0 &&
+          secondsRemaining < REFRESH_THRESHOLD_SEC;
+
+        if (shouldRefresh) {
+          try {
+            const refreshResponse = await authAPI.refresh(true);
+            if (refreshResponse.data?.success && refreshResponse.data?.data?.token) {
+              activeToken = refreshResponse.data.data.token;
+              setAuthToken(activeToken, { rememberMe: isPersistentToken() });
+              if (refreshResponse.data.data.user) {
+                userData = refreshResponse.data.data.user;
+              }
+              decoded = decodeToken(activeToken);
+            }
+          } catch (refreshError) {
+            console.warn('Silent token refresh skipped:', refreshError?.message || refreshError);
+          }
+        }
+
         // Simpan data profil ke state
         setUser(userData);
         setIsAuthenticated(true);
 
         // Ekstrak waktu kedaluwarsa dan aktifkan timer penjadwalan logout
-        const decoded = decodeToken(token);
         if (decoded && decoded.exp) {
           setTokenExpiresAt(decoded.exp);
           setLogoutTimer(decoded.exp);
         }
 
-        return true;
+        return { valid: true, expiredOrDenied: false };
       }
-      return false;
+      return { valid: false, expiredOrDenied: true };
     } catch (error) {
       console.error('Token validation failed:', error);
-      return false;
+      const status = error?.response?.status;
+      if (status === 401 || status === 403) {
+        return { valid: false, expiredOrDenied: true };
+      }
+      return { valid: false, expiredOrDenied: false };
     }
-  }, [setLogoutTimer]);
+  }, [decodeToken, setLogoutTimer]);
 
   /**
    * useEffect: Pengecekan sesi otomatis saat aplikasi pertama kali dimuat di peramban
    */
   useEffect(() => {
     const checkAuth = async () => {
-      // 1. Ambil token tersimpan dari localStorage
-      const token = localStorage.getItem('xvoca_admin_token');
+      // 1. Ambil token tersimpan dari sessionStorage / localStorage
+      const token = getAuthToken();
 
       // Jika tidak ada token, langsung selesaikan proses loading (status = belum login)
       if (!token) {
@@ -174,18 +208,25 @@ export function AuthProvider({ children }) {
 
       // 2. Pengecekan cepat di sisi klien (Client-side Check): apakah token sudah kedaluwarsa?
       const decoded = decodeToken(token);
-      if (decoded && decoded.exp && isTokenExpired(decoded.exp)) {
+      if (!decoded || !decoded.exp || isTokenExpired(decoded.exp)) {
         console.log('Token kedaluwarsa (terdeteksi di sisi klien), bersihkan sesi...');
-        performLogout();
+        performLogout({ redirect: true });
+        setLoading(false);
         return;
       }
 
       // 3. Validasi token ke server backend (Server-side Check)
-      const isValid = await validateToken(token);
+      const result = await validateToken(token);
 
-      // Jika token ditolak oleh backend (misal akun dinonaktifkan), logout
-      if (!isValid) {
-        performLogout();
+      // Jika token ditolak oleh backend (401/403), logout dan hapus token
+      if (!result.valid) {
+        if (result.expiredOrDenied) {
+          performLogout({ redirect: true });
+        } else {
+          setUser(null);
+          setIsAuthenticated(false);
+        }
+        setLoading(false);
         return;
       }
 
@@ -201,18 +242,22 @@ export function AuthProvider({ children }) {
         clearTimeout(logoutTimerRef.current);
       }
     };
-  }, [performLogout, validateToken]);
+  }, [decodeToken, isTokenExpired, performLogout, validateToken]);
 
   /**
    * Fungsi: login
-   * Mengirimkan kredensial email & password ke API backend
+   * Mengirimkan kredensial email, password, serta opsi rememberMe ke API backend
    */
-  const login = useCallback(async (email, password) => {
+  const login = useCallback(async (email, password, rememberMe = true) => {
     try {
       // Panggil endpoint backend POST /api/auth/login
-      const response = await authAPI.login(email, password);
+      const response = await authAPI.login(email, password, rememberMe);
       if (response.data.success) {
         const { token, user: userData } = response.data.data;
+
+        // Simpan token ke localStorage (jika rememberMe) atau sessionStorage
+        setAuthToken(token, { rememberMe });
+        setRememberMePreference(rememberMe);
 
         // Ekstrak masa berlaku token dan aktifkan auto-logout timer
         const decoded = decodeToken(token);
@@ -221,8 +266,6 @@ export function AuthProvider({ children }) {
           setLogoutTimer(decoded.exp);
         }
 
-        // Simpan token ke localStorage browser
-        localStorage.setItem('xvoca_admin_token', token);
         setUser(userData);
         setIsAuthenticated(true);
         return { success: true, user: userData };
@@ -234,14 +277,14 @@ export function AuthProvider({ children }) {
         message: error.response?.data?.message || 'Login gagal, periksa email dan password.',
       };
     }
-  }, [setLogoutTimer]);
+  }, [decodeToken, setLogoutTimer]);
 
   /**
    * Fungsi: logout
    * Shortcut untuk memanggil performLogout
    */
   const logout = useCallback(() => {
-    performLogout();
+    performLogout({ redirect: true });
   }, [performLogout]);
 
   /**
@@ -249,20 +292,24 @@ export function AuthProvider({ children }) {
    * Digunakan untuk memvalidasi ulang sesi secara manual
    */
   const revalidateAuth = useCallback(async () => {
-    const token = localStorage.getItem('xvoca_admin_token');
+    const token = getAuthToken();
     if (!token) {
       setIsAuthenticated(false);
       return false;
     }
 
     const decoded = decodeToken(token);
-    if (decoded && decoded.exp && isTokenExpired(decoded.exp)) {
-      performLogout();
+    if (!decoded || !decoded.exp || isTokenExpired(decoded.exp)) {
+      performLogout({ redirect: true });
       return false;
     }
 
-    return await validateToken(token);
-  }, [performLogout, validateToken]);
+    const result = await validateToken(token);
+    if (!result.valid && result.expiredOrDenied) {
+      performLogout({ redirect: true });
+    }
+    return result.valid;
+  }, [decodeToken, isTokenExpired, performLogout, validateToken]);
 
   /**
    * Fungsi: toggleBroadcasting

@@ -16,6 +16,7 @@
  */
 
 import axios from 'axios';
+import { clearAuthToken, getAuthToken } from '../utils/authStorage';
 
 // 1. Inisialisasi instance Axios dengan konfigurasi dasar
 const api = axios.create({
@@ -40,13 +41,19 @@ const clearAuthAndRedirect = () => {
   if (isHandling401) return;
   isHandling401 = true;
 
-  // Hapus token JWT dari localStorage
-  localStorage.removeItem('xvoca_admin_token');
+  // Hapus token JWT dari localStorage dan sessionStorage
+  clearAuthToken();
+
+  // Jangan paksa redirect jika sedang di halaman publik atau sudah di /admin/login
+  const currentPath = window.location.pathname;
+  const shouldRedirectToLogin =
+    currentPath.startsWith('/admin') && currentPath !== '/admin/login';
 
   // Gunakan setTimeout 0ms agar transisi halaman tidak memicu konflik render di React
   setTimeout(() => {
-    // Alihkan paksa ke halaman login admin
-    window.location.href = '/admin/login';
+    if (shouldRedirectToLogin) {
+      window.location.href = '/admin/login';
+    }
 
     // Reset flag setelah jeda 1 detik
     setTimeout(() => {
@@ -61,8 +68,8 @@ const clearAuthAndRedirect = () => {
 // Dijalankan secara otomatis sebelum setiap request HTTP dikirimkan ke backend
 api.interceptors.request.use(
   (config) => {
-    // 1. Ambil token JWT dari localStorage
-    const token = localStorage.getItem('xvoca_admin_token');
+    // 1. Ambil token JWT dari storage aktif (sessionStorage / localStorage)
+    const token = getAuthToken();
 
     // 2. Jika token ditemukan, tempelkan ke HTTP Header Authorization dengan skema Bearer
     if (token) {
@@ -73,6 +80,7 @@ api.interceptors.request.use(
     const isProtectedRoute = config.url?.startsWith('/api/admin') ||
                              config.url?.startsWith('/api/dashboard') ||
                              config.url?.startsWith('/api/auth/me') ||
+                             config.url?.startsWith('/api/auth/refresh') ||
                              config.url?.startsWith('/api/auth/broadcasting') ||
                              config.url?.startsWith('/api/auth/profile') ||
                              config.url?.startsWith('/api/auth/password');
@@ -176,8 +184,10 @@ export default api;
 
 // 1. Layanan API Autentikasi
 export const authAPI = {
-  login: (email, password) =>
-    api.post('/api/auth/login', { email, password }),
+  login: (email, password, rememberMe = false) =>
+    api.post('/api/auth/login', { email, password, remember_me: rememberMe }),
+  refresh: (rememberMe) =>
+    api.post('/api/auth/refresh', rememberMe !== undefined ? { remember_me: rememberMe } : {}),
   getMe: () =>
     api.get('/api/auth/me'),
   toggleBroadcasting: (isReady) =>

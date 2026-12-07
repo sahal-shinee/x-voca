@@ -107,8 +107,9 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
 
   @override
   Widget build(BuildContext context) {
-    // Memicu pengecekan sesi autentikasi di background sedini mungkin
+    // Memicu pengecekan sesi autentikasi dan preferensi biometrik di background sedini mungkin
     ref.watch(authProvider);
+    ref.watch(biometricProvider);
 
     // Pantau tema aktif
     final themeMode = ref.watch(themeProvider);

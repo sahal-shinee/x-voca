@@ -172,20 +172,24 @@ const superAdminOnly = (req, res, next) => {
 /**
  * Helper: generateToken
  * Menerbitkan token JWT baru setelah admin berhasil login
+ * - rememberMe = true  -> berlaku 30 hari (sesi persisten / mobile keep_session)
+ * - rememberMe = false -> berlaku 24 jam (sesi standar)
  */
-const generateToken = (user) => {
-  const expiresIn = '24h'; // Masa berlaku token 24 jam demi keamanan sesi
+const generateToken = (user, options = {}) => {
+  const rememberMe = Boolean(options.rememberMe);
+  const expiresIn = rememberMe ? '30d' : '24h';
   const token = jwt.sign(
     {
       id: user.id,
       email: user.email,
-      role: user.role
+      role: user.role,
+      rememberMe
     },
     process.env.JWT_SECRET,
     { expiresIn }
   );
 
-  return { token, expiresIn };
+  return { token, expiresIn, rememberMe };
 };
 
 /**

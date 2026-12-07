@@ -14,11 +14,12 @@
 
 import { lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import { AuthProvider } from './context/AuthContext';
+import { AuthProvider, useAuth } from './context/AuthContext';
 import { NotificationProvider } from './context/NotificationContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { ToastProvider } from './components/common/Toast';
 import ErrorBoundary from './components/common/ErrorBoundary';
+import { getAuthToken, isJwtExpired } from './utils/authStorage';
 
 // Admin Components
 import AdminLayout from './components/admin/AdminLayout';
@@ -58,10 +59,15 @@ const RouteLoader = () => (
  * PublicAdminRoute - Redirects authenticated users away from login page
  */
 function PublicAdminRoute({ children }) {
-  const token = localStorage.getItem('xvoca_admin_token');
+  const { isAuthenticated, loading } = useAuth();
+  const token = getAuthToken();
 
-  // If token exists, user is likely logged in - redirect to dashboard
-  if (token) {
+  // Tunggu verifikasi hanya bila ada token aktif yang belum kedaluwarsa
+  if (loading && token && !isJwtExpired(token)) {
+    return <RouteLoader />;
+  }
+
+  if (isAuthenticated) {
     return <Navigate to="/admin/dashboard" replace />;
   }
 
