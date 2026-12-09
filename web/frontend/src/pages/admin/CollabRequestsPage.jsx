@@ -51,11 +51,11 @@ import { downloadCollabPDF } from '../../utils/pdfExport';
  * Filter status tabs (Alur Kerja Kreator)
  */
 const STATUS_TABS = [
-  { key: 'all',       label: 'ALL',       statKey: 'total' },
-  { key: 'pending',   label: 'NEW',       statKey: 'pending' },
-  { key: 'approved',  label: 'APPROVED',  statKey: 'approved' },
-  { key: 'scheduled', label: 'SCHEDULED', statKey: 'scheduled' },
-  { key: 'rejected',  label: 'ARCHIVED',  statKey: 'rejected' },
+  { key: 'all',       label: 'SEMUA',       statKey: 'total',     tooltip: 'Tampilkan semua usulan kolaborasi' },
+  { key: 'pending',   label: 'BARU',        statKey: 'pending',   tooltip: 'Usulan baru masuk yang belum ditinjau' },
+  { key: 'approved',  label: 'DISIMPAN',    statKey: 'approved',  tooltip: 'Disetujui / masuk shortlist kandidat collab' },
+  { key: 'scheduled', label: 'DIJADWALKAN', statKey: 'scheduled', tooltip: 'Sudah masuk ke jadwal siaran resmi' },
+  { key: 'rejected',  label: 'ARSIP',       statKey: 'rejected',  tooltip: 'Ditolak / tidak jadi, disimpan sebagai arsip' },
 ];
 
 /**
@@ -270,19 +270,14 @@ function CollabRequestsPage() {
   };
 
   // Open inline schedule form drawer from Collab Request
-  const handleAddToSchedule = async (request) => {
-    // Optimistically update status to scheduled if not already
-    if (request.status !== 'scheduled') {
-      try {
-        await updateStatus(request.id, 'scheduled');
-      } catch (err) {
-        console.warn('Auto update status to scheduled warning:', err);
-      }
-    }
+  const handleAddToSchedule = (request) => {
     // Open inline ScheduleFormPanel with collab data pre-filled
+    // Status diubah ke 'scheduled' hanya setelah jadwal benar-benar disimpan
     setSchedulePanel({
       open: true,
       collabData: {
+        id: request.id,
+        status: request.status,
         collab_guest: request.requested_streamer_name || '',
         collab_social: request.requested_streamer_social || '',
       },
@@ -294,8 +289,16 @@ function CollabRequestsPage() {
     setScheduleFormLoading(true);
     try {
       await createSchedule(data);
+      const targetCollabId = data.collab_request_id || schedulePanel.collabData?.id;
+      if (targetCollabId && schedulePanel.collabData?.status !== 'scheduled') {
+        try {
+          await updateStatus(targetCollabId, 'scheduled');
+        } catch (err) {
+          console.warn('Auto update status to scheduled warning:', err);
+        }
+      }
       setSchedulePanel({ open: false, collabData: null });
-      toast.success('Jadwal siaran kolaborasi berhasil disimpan!');
+      toast.success('Jadwal siaran kolaborasi berhasil disimpan dan status diubah menjadi Dijadwalkan!');
       refetch();
     } catch (err) {
       const msg = err?.response?.data?.message || err.message || 'Gagal menyimpan jadwal.';
@@ -604,6 +607,7 @@ function CollabRequestsPage() {
                 <button
                   key={tab.key}
                   type="button"
+                  title={tab.tooltip}
                   onClick={() => {
                     setActiveStatus(tab.key);
                     setCurrentPage(1);

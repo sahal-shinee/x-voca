@@ -13,6 +13,7 @@ export function useCollabRequests(initialParams = {}) {
     total: 0,
     pending: 0,
     approved: 0,
+    scheduled: 0,
     rejected: 0,
     expired: 0
   });
@@ -81,6 +82,7 @@ export function useCollabRequests(initialParams = {}) {
           total: 0,
           pending: 0,
           approved: 0,
+          scheduled: 0,
           rejected: 0,
           expired: 0
         });
@@ -110,10 +112,14 @@ export function useCollabRequests(initialParams = {}) {
       const res = await collabRequestService.reviewCollabRequest(id, data);
       if (res.data?.success) {
         const updated = res.data.data;
-        // Optimistically update list
-        setRequests((prev) =>
-          prev.map((item) => (item.id === id ? updated : item))
-        );
+        const activeFilterStatus = currentParamsRef.current?.status;
+        // Optimistically update list (remove from current filtered view if status no longer matches)
+        setRequests((prev) => {
+          if (activeFilterStatus && activeFilterStatus !== 'all' && updated?.status !== activeFilterStatus) {
+            return prev.filter((item) => item.id !== id);
+          }
+          return prev.map((item) => (item.id === id ? updated : item));
+        });
         // Refresh stats in background
         collabRequestService.getCollabRequestStats(
           currentParamsRef.current.period ? { period: currentParamsRef.current.period } : {}
@@ -228,10 +234,14 @@ export function useCollabRequests(initialParams = {}) {
 
       if (res.data?.success) {
         const updated = res.data.data;
-        // Optimistically update list
-        setRequests((prev) =>
-          prev.map((item) => (item.id === id ? updated : item))
-        );
+        const activeFilterStatus = currentParamsRef.current?.status;
+        // Optimistically update list (remove from current filtered view if status no longer matches)
+        setRequests((prev) => {
+          if (activeFilterStatus && activeFilterStatus !== 'all' && updated?.status !== activeFilterStatus) {
+            return prev.filter((item) => item.id !== id);
+          }
+          return prev.map((item) => (item.id === id ? updated : item));
+        });
         // Refresh stats
         collabRequestService.getCollabRequestStats(
           currentParamsRef.current.period ? { period: currentParamsRef.current.period } : {}

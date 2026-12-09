@@ -44,11 +44,11 @@ class CollabNotifier extends StateNotifier<CollabState> {
     fetchCollabRequests();
   }
 
-  /// Mengambil seluruh permohonan kolaborasi aktif dari server.
-  Future<void> fetchCollabRequests() async {
+  /// Mengambil seluruh permohonan kolaborasi aktif dari server (default limit 100).
+  Future<void> fetchCollabRequests({int limit = 100, String? status}) async {
     state = state.copyWith(isLoading: true, error: null);
     try {
-      final list = await _collabService.getCollabRequests();
+      final list = await _collabService.getCollabRequests(limit: limit, status: status);
       state = state.copyWith(isLoading: false, requests: list);
     } catch (e) {
       state = state.copyWith(isLoading: false, error: e.toString());

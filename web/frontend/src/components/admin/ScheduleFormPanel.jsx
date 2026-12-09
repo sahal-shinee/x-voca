@@ -193,6 +193,7 @@ function ScheduleFormPanel({
     setYoutubeError('');
     setYoutubeSuccess(false);
     setMobileTab('form');
+    setSelectedCollabId(initialCollabData?.id ? String(initialCollabData.id) : '');
   }, [schedule, initialCollabData, isOpen]);
 
   // Fetch accepted games from voting system
@@ -244,9 +245,14 @@ function ScheduleFormPanel({
     fetchApprovedCollabs();
   }, [isOpen]);
 
-  // Handle selecting an approved collab request from dropdown
-  const handleSelectApprovedCollab = (collabId) => {
-    setSelectedCollabId(collabId);
+  // Handle selecting an approved collab request from dropdown or quick-chip
+  const handleSelectApprovedCollab = (valueOrEvent) => {
+    const collabId =
+      valueOrEvent && typeof valueOrEvent === 'object' && 'target' in valueOrEvent
+        ? valueOrEvent.target.value
+        : valueOrEvent;
+
+    setSelectedCollabId(collabId ? String(collabId) : '');
     if (!collabId) return;
 
     const collab = approvedCollabs.find((c) => String(c.id) === String(collabId));
@@ -385,6 +391,7 @@ function ScheduleFormPanel({
       youtube_url: formData.youtube_url || undefined,
       collab_guest: formData.collab_guest || undefined,
       collab_social: formData.collab_social || undefined,
+      collab_request_id: selectedCollabId || initialCollabData?.id || undefined,
       countdown_enabled: formData.countdown_enabled,
     });
   };

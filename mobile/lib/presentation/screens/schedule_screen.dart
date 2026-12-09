@@ -9,6 +9,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/models/schedule_model.dart';
+import '../../data/models/collab_model.dart';
 import '../providers/schedule_provider.dart';
 import '../providers/collab_provider.dart';
 import '../providers/auth_provider.dart' show dioProvider;
@@ -31,6 +32,15 @@ class ScheduleScreen extends ConsumerStatefulWidget {
 
 class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
   int _selectedFilterIndex = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    // Muat data usulan kolaborasi secara segar saat halaman schedule diakses
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      ref.read(collabProvider.notifier).fetchCollabRequests();
+    });
+  }
 
   final List<String> _categories = [
     'Action RPG',
@@ -1883,6 +1893,293 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
     );
   }
 
+  /// Sinkronisasi status usulan kolaborasi menjadi 'scheduled' jika cocok dengan tamu pada jadwal
+  Future<void> _syncCollabStatusToScheduled(String? guestName) async {
+    if (guestName == null || guestName.trim().isEmpty) return;
+    final cleanGuest = guestName.trim().replaceFirst(RegExp(r'^@+'), '').toLowerCase();
+    if (cleanGuest.isEmpty) return;
+
+    try {
+      final requests = ref.read(collabProvider).requests;
+      final matches = requests.where((c) {
+        final st = c.status.toLowerCase();
+        if (st != 'approved' && st != 'pending') return false;
+        final cleanReq = c.requestedStreamerName.trim().replaceFirst(RegExp(r'^@+'), '').toLowerCase();
+        return cleanReq == cleanGuest;
+      }).toList();
+
+      for (final m in matches) {
+        await ref.read(collabProvider.notifier).updateStatus(m.id, 'scheduled');
+      }
+    } catch (_) {}
+  }
+
+  /// Modal picker untuk memilih bintang tamu dari daftar usulan kolaborasi penonton yang telah disetujui (Approved).
+  void _showCollabPickerBottomSheet({
+    required BuildContext context,
+    required bool isDark,
+    required List<CollabModel> approvedCollabs,
+    required TextEditingController collabGuestController,
+    required TextEditingController collabSocialController,
+    required VoidCallback onSelected,
+  }) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (pickerContext) {
+        final textPrimary = isDark ? AppColors.textPrimary : AppColors.textPrimaryLight;
+        final textSecondary = isDark ? AppColors.textSecondary : AppColors.textSecondaryLight;
+        final textMuted = isDark ? AppColors.textMuted : AppColors.textMutedLight;
+        final bgSurface = isDark ? AppColors.bgSurface : AppColors.bgSurfaceLight;
+        final bgInput = isDark ? AppColors.bgInput : AppColors.bgInputLight;
+        final borderSubtle = isDark ? AppColors.borderSubtle : AppColors.borderSubtleLight;
+
+        return StatefulBuilder(
+          builder: (context, setPickerState) {
+            return Container(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.of(context).size.height * 0.75,
+              ),
+              decoration: BoxDecoration(
+                color: bgSurface,
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+                border: Border.all(color: borderSubtle),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // Handle bar drag
+                  Center(
+                    child: Container(
+                      margin: const EdgeInsets.symmetric(vertical: 12),
+                      width: 40,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: textMuted.withValues(alpha: 0.3),
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  // Header
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 4),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(7),
+                              decoration: BoxDecoration(
+                                color: AppColors.accentPurple.withValues(alpha: 0.15),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: const Icon(LucideIcons.users, size: 18, color: AppColors.accentPurple),
+                            ),
+                            const SizedBox(width: 10),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  "Pilih Kolaborasi Disetujui",
+                                  style: GoogleFonts.spaceGrotesk(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.bold,
+                                    color: textPrimary,
+                                  ),
+                                ),
+                                Text(
+                                  "${approvedCollabs.length} usulan penonton siap dijadwalkan",
+                                  style: GoogleFonts.spaceMono(
+                                    fontSize: 11,
+                                    color: textMuted,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                        IconButton(
+                          icon: Icon(LucideIcons.x, size: 20, color: textMuted),
+                          onPressed: () => Navigator.pop(pickerContext),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Divider(color: borderSubtle, height: 16),
+                  if (approvedCollabs.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.all(32),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(LucideIcons.inbox, size: 40, color: textMuted.withValues(alpha: 0.5)),
+                          const SizedBox(height: 12),
+                          Text(
+                            "Belum Ada Usulan Disetujui",
+                            style: GoogleFonts.spaceGrotesk(
+                              fontSize: 14,
+                              fontWeight: FontWeight.bold,
+                              color: textPrimary,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            "Usulan penonton harus disetujui (Approved) terlebih dahulu di tab Usulan Kolaborasi sebelum dapat dipilih ke dalam jadwal siaran.",
+                            textAlign: TextAlign.center,
+                            style: GoogleFonts.spaceGrotesk(fontSize: 12, color: textMuted),
+                          ),
+                        ],
+                      ),
+                    )
+                  else
+                    Flexible(
+                      child: ListView.separated(
+                        shrinkWrap: true,
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                        itemCount: approvedCollabs.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 8),
+                        itemBuilder: (context, idx) {
+                          final c = approvedCollabs[idx];
+                          final cleanName = '@${c.requestedStreamerName.replaceAll('@', '')}';
+                          final isSelected =
+                              collabGuestController.text.trim().toLowerCase() == cleanName.toLowerCase();
+
+                          return InkWell(
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              if (isSelected) {
+                                collabGuestController.clear();
+                                collabSocialController.clear();
+                              } else {
+                                collabGuestController.text = cleanName;
+                                if (c.requestedStreamerSocial != null && c.requestedStreamerSocial!.isNotEmpty) {
+                                  collabSocialController.text = c.requestedStreamerSocial!;
+                                }
+                              }
+                              onSelected();
+                              Navigator.pop(pickerContext);
+                            },
+                            borderRadius: BorderRadius.circular(12),
+                            child: Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: isSelected
+                                    ? AppColors.accentPurple.withValues(alpha: 0.15)
+                                    : (isDark ? bgInput : AppColors.bgSurfaceLight),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: isSelected ? AppColors.accentPurple : borderSubtle,
+                                  width: isSelected ? 1.5 : 1,
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  CircleAvatar(
+                                    radius: 18,
+                                    backgroundColor: AppColors.accentPurple.withValues(alpha: 0.2),
+                                    child: Text(
+                                      c.requestedStreamerName.isNotEmpty
+                                          ? c.requestedStreamerName.replaceAll('@', '').substring(0, 1).toUpperCase()
+                                          : '?',
+                                      style: GoogleFonts.spaceMono(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.bold,
+                                        color: AppColors.accentPurple,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            Expanded(
+                                              child: Text(
+                                                cleanName,
+                                                style: GoogleFonts.spaceGrotesk(
+                                                  fontSize: 13.5,
+                                                  fontWeight: FontWeight.bold,
+                                                  color: textPrimary,
+                                                ),
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFF10B981).withValues(alpha: 0.15),
+                                                borderRadius: BorderRadius.circular(4),
+                                                border: Border.all(
+                                                  color: const Color(0xFF10B981).withValues(alpha: 0.3),
+                                                  width: 0.6,
+                                                ),
+                                              ),
+                                              child: Text(
+                                                "DISETUJUI",
+                                                style: GoogleFonts.spaceMono(
+                                                  fontSize: 8.5,
+                                                  fontWeight: FontWeight.bold,
+                                                  color: const Color(0xFF10B981),
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        if (c.requestedStreamerSocial != null && c.requestedStreamerSocial!.isNotEmpty) ...[
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            c.requestedStreamerSocial!,
+                                            style: GoogleFonts.spaceMono(
+                                              fontSize: 10.5,
+                                              color: textMuted,
+                                            ),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ],
+                                        if (c.message != null && c.message!.isNotEmpty) ...[
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            '"${c.message}"',
+                                            style: GoogleFonts.spaceGrotesk(
+                                              fontSize: 11,
+                                              fontStyle: FontStyle.italic,
+                                              color: textSecondary,
+                                            ),
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  if (isSelected)
+                                    const Icon(LucideIcons.circle_check, size: 20, color: AppColors.accentPurple)
+                                  else
+                                    Icon(LucideIcons.circle, size: 18, color: textMuted.withValues(alpha: 0.4)),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  const SizedBox(height: 16),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   // WIDGET KOLABORASI STREAMER (STUDIO ACCORDION)
   Widget _buildCollabInputSection({
     required BuildContext context,
@@ -1894,22 +2191,24 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
     required StateSetter setModalState,
     bool isFromRequest = false,
   }) {
-    final bgInput = isDark ? AppColors.bgInput : AppColors.bgInputLight;
-    final textPrimary = isDark ? AppColors.textPrimary : AppColors.textPrimaryLight;
-    final textSecondary = isDark ? AppColors.textSecondary : AppColors.textSecondaryLight;
-    final textMuted = isDark ? AppColors.textMuted : AppColors.textMutedLight;
-    final borderSubtle = isDark ? AppColors.borderSubtle : AppColors.borderSubtleLight;
+    return Consumer(
+      builder: (consumerContext, ref, _) {
+        final bgInput = isDark ? AppColors.bgInput : AppColors.bgInputLight;
+        final textPrimary = isDark ? AppColors.textPrimary : AppColors.textPrimaryLight;
+        final textSecondary = isDark ? AppColors.textSecondary : AppColors.textSecondaryLight;
+        final textMuted = isDark ? AppColors.textMuted : AppColors.textMutedLight;
+        final borderSubtle = isDark ? AppColors.borderSubtle : AppColors.borderSubtleLight;
 
-    final guestName = collabGuestController.text.trim();
-    final hasCollabData = guestName.isNotEmpty || collabSocialController.text.trim().isNotEmpty;
+        final guestName = collabGuestController.text.trim();
+        final hasCollabData = guestName.isNotEmpty || collabSocialController.text.trim().isNotEmpty;
 
-    // Ambil daftar usulan kolaborasi yang sudah disetujui (Approved)
-    final collabState = ref.watch(collabProvider);
-    final approvedCollabs = collabState.requests
-        .where((c) => c.status.toLowerCase() == 'approved')
-        .toList();
+        // Ambil daftar usulan kolaborasi yang sudah disetujui (Approved)
+        final collabState = ref.watch(collabProvider);
+        final approvedCollabs = collabState.requests
+            .where((c) => c.status.toLowerCase() == 'approved')
+            .toList();
 
-    return Container(
+        return Container(
       decoration: BoxDecoration(
         color: isExpanded
             ? (isDark ? const Color(0xFF141322) : const Color(0xFFF7F4FD))
@@ -2072,15 +2371,108 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
                       ),
                     ),
                   ],
+                  // TOMBOL PILIH DARI USULAN DISETUJUI
+                  InkWell(
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      _showCollabPickerBottomSheet(
+                        context: context,
+                        isDark: isDark,
+                        approvedCollabs: approvedCollabs,
+                        collabGuestController: collabGuestController,
+                        collabSocialController: collabSocialController,
+                        onSelected: () => setModalState(() {}),
+                      );
+                    },
+                    borderRadius: BorderRadius.circular(10),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: AppColors.accentPurple.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: AppColors.accentPurple.withValues(alpha: 0.35),
+                          width: 1,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(6),
+                            decoration: BoxDecoration(
+                              color: AppColors.accentPurple.withValues(alpha: 0.2),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: const Icon(LucideIcons.user_check, size: 16, color: AppColors.accentPurple),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Text(
+                                      "Pilih dari Usulan Disetujui",
+                                      style: GoogleFonts.spaceGrotesk(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.bold,
+                                        color: textPrimary,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                                      decoration: BoxDecoration(
+                                        color: approvedCollabs.isNotEmpty
+                                            ? const Color(0xFF10B981).withValues(alpha: 0.2)
+                                            : textMuted.withValues(alpha: 0.15),
+                                        borderRadius: BorderRadius.circular(4),
+                                      ),
+                                      child: Text(
+                                        "${approvedCollabs.length} TERSEDIA",
+                                        style: GoogleFonts.spaceMono(
+                                          fontSize: 8.5,
+                                          fontWeight: FontWeight.bold,
+                                          color: approvedCollabs.isNotEmpty
+                                              ? const Color(0xFF10B981)
+                                              : textMuted,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                Text(
+                                  approvedCollabs.isNotEmpty
+                                      ? "Buka daftar usulan untuk memilih atau ganti tamu"
+                                      : (collabState.isLoading
+                                          ? "Sedang memuat data usulan..."
+                                          : "Ketuk untuk melihat daftar usulan atau reload"),
+                                  style: GoogleFonts.spaceMono(
+                                    fontSize: 9.5,
+                                    color: textMuted,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Icon(LucideIcons.chevron_right, size: 16, color: textMuted),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+
+                  // Quick-select chips if approved items available
                   if (approvedCollabs.isNotEmpty) ...[
                     Row(
                       children: [
                         const Icon(LucideIcons.sparkles, size: 12, color: AppColors.accentPurple),
                         const SizedBox(width: 6),
                         Text(
-                          "PILIH USULAN DISETUJUI (${approvedCollabs.length})",
+                          "PILIH CEPAT:",
                           style: GoogleFonts.spaceMono(
-                            fontSize: 10,
+                            fontSize: 9.5,
                             fontWeight: FontWeight.bold,
                             letterSpacing: 0.8,
                             color: AppColors.accentPurple,
@@ -2098,7 +2490,8 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
                         itemBuilder: (context, idx) {
                           final c = approvedCollabs[idx];
                           final cleanName = '@${c.requestedStreamerName.replaceAll('@', '')}';
-                          final isSelected = collabGuestController.text.trim().toLowerCase() == cleanName.toLowerCase();
+                          final isSelected =
+                              collabGuestController.text.trim().toLowerCase() == cleanName.toLowerCase();
                           return InkWell(
                             onTap: () {
                               HapticFeedback.selectionClick();
@@ -2122,9 +2515,7 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
                                     : (isDark ? bgInput : AppColors.bgSurfaceLight),
                                 borderRadius: BorderRadius.circular(8),
                                 border: Border.all(
-                                  color: isSelected
-                                      ? AppColors.accentPurple
-                                      : borderSubtle,
+                                  color: isSelected ? AppColors.accentPurple : borderSubtle,
                                   width: isSelected ? 1.2 : 0.8,
                                 ),
                               ),
@@ -2153,6 +2544,141 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
                       ),
                     ),
                     const SizedBox(height: 12),
+                  ] else ...[
+                    // Notice when empty with refresh button
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: isDark ? bgInput : AppColors.bgSurfaceLight,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: borderSubtle, width: 0.8),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(LucideIcons.info, size: 14, color: textMuted),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              "Belum ada usulan disetujui.",
+                              style: GoogleFonts.spaceGrotesk(fontSize: 10.5, color: textMuted),
+                            ),
+                          ),
+                          InkWell(
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              ref.read(collabProvider.notifier).fetchCollabRequests();
+                              setModalState(() {});
+                            },
+                            borderRadius: BorderRadius.circular(6),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(
+                                    LucideIcons.refresh_cw,
+                                    size: 11,
+                                    color: AppColors.accentPurple,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    "Muat Ulang",
+                                    style: GoogleFonts.spaceMono(
+                                      fontSize: 9.5,
+                                      fontWeight: FontWeight.bold,
+                                      color: AppColors.accentPurple,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+
+                  // Active Selected Guest Banner if populated
+                  if (guestName.isNotEmpty) ...[
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      margin: const EdgeInsets.only(bottom: 12),
+                      decoration: BoxDecoration(
+                        color: AppColors.accentPurple.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: AppColors.accentPurple.withValues(alpha: 0.35),
+                          width: 0.9,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(LucideIcons.sparkles, size: 14, color: AppColors.accentPurple),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  "Tamu Terpilih: @${guestName.replaceAll('@', '')}",
+                                  style: GoogleFonts.spaceGrotesk(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.bold,
+                                    color: textPrimary,
+                                  ),
+                                ),
+                                if (collabSocialController.text.isNotEmpty)
+                                  Text(
+                                    collabSocialController.text,
+                                    style: GoogleFonts.spaceMono(
+                                      fontSize: 9.5,
+                                      color: textMuted,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                              ],
+                            ),
+                          ),
+                          InkWell(
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              collabGuestController.clear();
+                              collabSocialController.clear();
+                              setModalState(() {});
+                            },
+                            borderRadius: BorderRadius.circular(6),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: Colors.red.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(
+                                  color: Colors.red.withValues(alpha: 0.3),
+                                  width: 0.6,
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(LucideIcons.x, size: 11, color: Colors.redAccent),
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    "Hapus",
+                                    style: GoogleFonts.spaceMono(
+                                      fontSize: 9.5,
+                                      fontWeight: FontWeight.bold,
+                                      color: Colors.redAccent,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ],
 
                   // Field 1: Nama Streamer Tamu
@@ -2245,6 +2771,8 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
           ],
         ],
       ),
+    );
+      },
     );
   }
   // HELPERS INPUT
@@ -2346,6 +2874,9 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
     String? initialDescription,
     VoidCallback? onScheduleCreated,
   }) {
+    // Sinkronisasi usulan kolaborasi terbaru dari server
+    ref.read(collabProvider.notifier).fetchCollabRequests();
+
     final titleController = TextEditingController(text: initialTitle ?? "");
     final descriptionController = TextEditingController(text: initialDescription ?? "");
     final youtubeController = TextEditingController();
@@ -2726,6 +3257,7 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
                         try {
                           await ref.read(scheduleProvider.notifier).addSchedule(newSchedule);
                           onScheduleCreated?.call();
+                          await _syncCollabStatusToScheduled(newSchedule.collabGuest);
                           if (context.mounted) {
                             _showFloatingBanner(
                               context: context,
@@ -2765,6 +3297,9 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
   // EDIT JADWAL MODAL
   /// Dialog modal untuk mengedit rincian jadwal siaran yang sudah terdaftar.
   void _showEditScheduleDialog(BuildContext context, ScheduleModel schedule) {
+    // Sinkronisasi usulan kolaborasi terbaru dari server
+    ref.read(collabProvider.notifier).fetchCollabRequests();
+
     final titleController = TextEditingController(text: schedule.title);
     final descriptionController = TextEditingController(text: schedule.description ?? '');
     final youtubeController = TextEditingController(text: schedule.youtubeUrl ?? '');
@@ -3171,6 +3706,7 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
 
                         try {
                           await ref.read(scheduleProvider.notifier).updateSchedule(schedule.id, updates);
+                          await _syncCollabStatusToScheduled(updates['collab_guest'] as String?);
                           if (context.mounted) {
                             _showFloatingBanner(
                               context: context,

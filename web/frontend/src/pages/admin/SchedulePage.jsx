@@ -14,6 +14,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getStats } from '../../services/dashboardService';
 import { getSchedules, createSchedule, updateSchedule, deleteSchedule, endStream } from '../../services/scheduleService';
+import { collabRequestService } from '../../services/collabRequestService';
 import ScheduleFormPanel from '../../components/admin/ScheduleFormPanel';
 import Modal from '../../components/common/Modal';
 import { safeParseDate, safeFormatDate, safeFormatTime } from '../../utils/dateUtils';
@@ -260,6 +261,31 @@ function SchedulePage() {
       } else {
         await createSchedule(data);
       }
+
+      // Sinkronkan status usulan kolaborasi menjadi 'scheduled' (fallback client-side bila backend lama belum auto-sync)
+      if (data.collab_request_id || (data.collab_guest && data.collab_guest.trim())) {
+        try {
+          if (data.collab_request_id) {
+            await collabRequestService.updateStatus(data.collab_request_id, 'scheduled');
+          } else {
+            const normalizeName = (val) => String(val || '').trim().replace(/^@+/, '').toLowerCase();
+            const targetName = normalizeName(data.collab_guest);
+            const res = await collabRequestService.getCollabRequests({ limit: 100 });
+            const list = Array.isArray(res?.data?.data) ? res.data.data : [];
+            const matches = list.filter(
+              (item) =>
+                ['pending', 'approved'].includes(item.status) &&
+                normalizeName(item.requested_streamer_name) === targetName
+            );
+            await Promise.all(
+              matches.map((m) => collabRequestService.updateStatus(m.id, 'scheduled'))
+            );
+          }
+        } catch (syncErr) {
+          console.warn('Auto-sync collab status to scheduled warning:', syncErr);
+        }
+      }
+
       setFormPanelOpen(false);
       setEditingSchedule(null);
       // Muat ulang daftar jadwal dan metrik ringkasan kartu

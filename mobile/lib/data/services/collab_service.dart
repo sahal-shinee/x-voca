@@ -14,8 +14,14 @@ class CollabService {
   CollabService(this._dio);
 
   /// Mengambil daftar semua permohonan kolaborasi yang masuk (`GET /collab-requests`).
-  Future<List<CollabModel>> getCollabRequests() async {
-    final response = await _dio.get('/collab-requests');
+  Future<List<CollabModel>> getCollabRequests({int limit = 100, String? status}) async {
+    final response = await _dio.get(
+      '/collab-requests',
+      queryParameters: {
+        'limit': limit,
+        if (status != null && status.isNotEmpty) 'status': status,
+      },
+    );
     if (response.data['success'] == true) {
       final List raw = response.data['data'] ?? [];
       return raw.map((json) => CollabModel.fromJson(json)).toList();
