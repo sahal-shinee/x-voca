@@ -1,17 +1,15 @@
 /**
  * ============================================================================
- * FILE: web/backend/src/controllers/collabRequest.controller.js
+ * Collab Request Controller (Permohonan Kolaborasi) - src/controllers/collabRequest.controller.js
  * ============================================================================
- * FUNGSI UTAMA:
- * Pengendali fitur usulan kolaborasi streamer dari komunitas penonton.
- * Mengatur:
- * 1. Penerimaan formulir ajuan kolaborasi dari penonton dengan rate limiting ketat.
- * 2. Moderasi dan peninjauan ajuan oleh admin di Studio Kreator (status: pending, reviewed, accepted, rejected).
- * 3. Pencatatan audit log saat ajuan ditinjau.
- *
- * RELASI ANTAR FILE:
- * - Mengimpor model `CollabRequest` dan `AuditLog` dari `../models`.
- * - Dipanggil oleh rute `src/routes/collabRequest.routes.js`.
+ * 
+ * Fungsi File:
+ * 1. Menerima pengajuan kolaborasi dari penonton atau kreator lain (`createCollabRequest`).
+ * 2. Mengambil daftar permohonan kolaborasi untuk ditinjau di Admin Studio (`getCollabRequests`).
+ * 3. Mengambil detail permohonan spesifik (`getCollabRequestById`).
+ * 4. Memoderasi status pengajuan: approved, rejected, atau scheduled (`reviewCollabRequest`).
+ * 5. Menghapus permohonan kolaborasi (`deleteCollabRequest`).
+ * 6. Mengambil metrik statistik jumlah ajakan kolaborasi (`getCollabRequestStats`).
  * ============================================================================
  */
 
@@ -30,14 +28,13 @@ const { Op } = require('sequelize');
  */
 const createCollabRequest = async (req, res) => {
   try {
-    // Ekstraksi parameter input dari body request (mendukung variasi alias field)
     const body = req.body || {};
     const requested_streamer_name = body.requested_streamer_name || body.guest_name;
     const requested_streamer_social = body.requested_streamer_social || body.guest_channel_url || body.collab_social;
     const message = body.message || body.notes;
     const bodyViewerIdentifier = body.viewer_identifier;
 
-    // Validasi input: Nama streamer wajib diisi dan minimal 2 karakter
+    // Validate required fields
     if (!requested_streamer_name || !requested_streamer_name.trim()) {
       return res.status(400).json({
         success: false,
@@ -54,8 +51,7 @@ const createCollabRequest = async (req, res) => {
       });
     }
 
-    // Resolusi identitas viewer (keamanan & anti-spam):
-    // Gunakan fingerprint browser dari frontend jika tersedia, atau fallback ke IP client di header proxy
+    // Determine viewer identifier (fingerprint from frontend or client IP)
     const clientIp = (
       req.headers['x-forwarded-for']?.split(',')[0]?.trim() ||
       req.socket?.remoteAddress ||
@@ -66,20 +62,20 @@ const createCollabRequest = async (req, res) => {
       ? bodyViewerIdentifier.trim()
       : clientIp;
 
-    // Kunci partisi periode aktif (format YYYY-MM) untuk pengelompokan riwayat bulanan
+    // Current period (YYYY-MM)
     const period_key = new Date().toISOString().slice(0, 7);
 
-    // Simpan usulan kolaborasi ke tabel CollabRequest dengan status awal 'pending'
+    // Create collab request record
     const collabRequest = await CollabRequest.create({
       viewer_identifier,
       requested_streamer_name: requested_streamer_name.trim(),
       requested_streamer_social: requested_streamer_social ? requested_streamer_social.trim() : null,
       message: message ? message.trim() : null,
-      status: 'pending', // Menunggu peninjauan oleh admin
+      status: 'pending',
       period_key
     });
 
-    // Catat log audit aktivitas usulan kolaborasi
+    // Create audit log
     try {
       await AuditLog.create({
         action_type: 'status_changed',
@@ -90,7 +86,7 @@ const createCollabRequest = async (req, res) => {
       console.warn('AuditLog creation skipped for collab request:', logErr.message);
     }
 
-    // Dorong notifikasi in-app realtime ke Firebase RTDB agar admin studio langsung melihat badge lonceng
+    // Push real-time notification to Firebase for admin
     try {
       await pushNotification({
         userId: 'default',
@@ -371,10 +367,18 @@ const reviewCollabRequest = async (req, res) => {
       ]
     });
 
+    const responseStatusLabels = {
+      approved: 'disetujui (disimpan ke shortlist)',
+      scheduled: 'ditandai sebagai dijadwalkan',
+      rejected: 'diarsipkan',
+      pending: 'dikembalikan ke usulan baru',
+      expired: 'ditandai kedaluwarsa'
+    };
+
     return res.status(200).json({
       success: true,
       data: updatedRequest,
-      message: `Request collab berhasil di-${newStatus === 'approved' ? 'setujui' : 'tolak'}.`
+      message: `Request collab berhasil ${responseStatusLabels[newStatus] || `diubah ke ${newStatus}`}.`
     });
   } catch (error) {
     console.error('Review collab request error:', error);

@@ -1,9 +1,11 @@
 /**
  * ============================================================================
- * FILE: web/backend/src/routes/youtube.routes.js
+ * YouTube Routes (Rute Integrasi YouTube API) - src/routes/youtube.routes.js
  * ============================================================================
- * FUNGSI UTAMA:
- * Rute pengambilan metadata YouTube via Google YouTube Data API v3.
+ * 
+ * Fungsi File:
+ * 1. GET /stats: Mengambil statistik live channel YouTube resmi (Subscriber, Views, Videos) (Publik).
+ * 2. POST /fetch: Mengambil otomatis metadata video/playlist YouTube (Judul & Thumbnail) (Protected Admin).
  * ============================================================================
  */
 
@@ -12,10 +14,10 @@ const router = express.Router();
 const youtubeController = require('../controllers/youtube.controller');
 const { authMiddleware } = require('../middleware/auth.middleware');
 
-// GET /api/youtube/stats - Ambil statistik channel YouTube (public, cached)
+// GET /api/youtube/stats - Ambil statistik channel YouTube (Publik, Cache 15 menit)
 router.get('/stats', youtubeController.getChannelStats);
 
-// POST /api/youtube/fetch - Fetch info thumbnail & title video/playlist (protected)
+// POST /api/youtube/fetch - Fetch info thumbnail & title video/playlist (Protected)
 router.post('/fetch', authMiddleware, youtubeController.fetchYouTubeInfo);
 
 module.exports = router;

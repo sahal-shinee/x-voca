@@ -1,11 +1,20 @@
 /**
  * ============================================================================
- * FILE: web/backend/src/models/AuditLog.js
+ * AuditLog Model (Buku Catatan Aktivitas Sistem) - src/models/AuditLog.js
  * ============================================================================
- * FUNGSI UTAMA:
- * Definisi skema tabel `audit_logs` (Rekam Jejak Aktivitas Sistem).
- * Mencatat jenis aksi (`action_type`), detail kejadian, sub-detail, ID user pelaku,
- * dan stempel waktu (`created_at`) untuk audit forensik dan keamanan sistem.
+ * 
+ * Fungsi File:
+ * 1. Mendefinisikan tabel 'audit_logs' untuk merekam seluruh jejak aktivitas penting.
+ * 2. Mencatat tipe aksi:
+ *    - 'vote_in': Suara masuk dari penonton
+ *    - 'schedule_updated': Jadwal live dibuat, diubah, atau diakhiri
+ *    - 'game_requested': Ada usulan game baru dari penonton
+ *    - 'period_reset': Reset periode voting bulanan
+ *    - 'content_added': Panduan konten baru ditambahkan
+ *    - 'status_changed': Perubahan status game/jadwal/todo
+ *    - 'asset_archived': Pengarsipan data
+ * 3. Menyimpan pesan rincian (detail) dan informasi tambahan (sub_detail).
+ * 4. Berguna untuk audit keamanan, pemantauan admin studio, dan notifikasi aktivitas terbaru.
  * ============================================================================
  */
 
@@ -44,7 +53,7 @@ const AuditLog = sequelize.define('AuditLog', {
   tableName: 'audit_logs',
   timestamps: true,
   createdAt: 'created_at',
-  updatedAt: false,
+  updatedAt: false, // Hanya mencatat waktu kejadian dibuat, tidak ada update
   indexes: [
     { fields: ['action_type'] },
     { fields: ['created_at'] }

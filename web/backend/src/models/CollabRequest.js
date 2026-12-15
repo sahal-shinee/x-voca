@@ -1,11 +1,18 @@
 /**
  * ============================================================================
- * FILE: web/backend/src/models/CollabRequest.js
+ * CollabRequest Model (Permohonan Kolaborasi) - src/models/CollabRequest.js
  * ============================================================================
- * FUNGSI UTAMA:
- * Definisi skema tabel `collab_requests` (Usulan Kolaborasi dari Komunitas).
- * Menyimpan nama streamer usulan penonton, tautan kanal, alasan kolaborasi,
- * informasi pengusul, dan status moderasi ('pending', 'reviewed', 'accepted', 'rejected').
+ * 
+ * Fungsi File:
+ * 1. Mendefinisikan tabel 'collab_requests' untuk permohonan kolaborasi dari kreator/VTuber lain.
+ * 2. Menyimpan identitas pemohon: nama streamer, akun media sosial, pesan ajakan.
+ * 3. Menyimpan siklus status pengajuan:
+ *    - 'pending': Menunggu review admin.
+ *    - 'approved': Disetujui untuk kolaborasi.
+ *    - 'rejected': Ditolak dengan alasan tertentu (review_notes).
+ *    - 'scheduled': Sudah masuk ke jadwal siaran resmi.
+ *    - 'expired': Sudah kedaluwarsa.
+ * 4. Menyimpan ID admin peninjau (reviewed_by), waktu tinjauan (reviewed_at), dan catatan evaluasi.
  * ============================================================================
  */
 
@@ -22,7 +29,7 @@ const CollabRequest = sequelize.define('CollabRequest', {
     type: DataTypes.STRING(255),
     allowNull: false,
     field: 'viewer_identifier',
-    comment: 'fingerprint or IP address'
+    comment: 'Alamat IP atau browser fingerprint pemohon'
   },
   requested_streamer_name: {
     type: DataTypes.STRING(200),
@@ -81,4 +88,3 @@ const CollabRequest = sequelize.define('CollabRequest', {
 });
 
 module.exports = CollabRequest;
-

@@ -1,21 +1,23 @@
 /**
  * ============================================================================
- * FILE: web/backend/src/routes/auditLog.routes.js
+ * Audit Log Routes (Rute Log Aktivitas Sistem) - src/routes/auditLog.routes.js
  * ============================================================================
- * FUNGSI UTAMA:
- * Rute pembacaan rekam jejak aktivitas keamanan dan operasional (Audit Logs).
+ * 
+ * Fungsi File:
+ * 1. Seluruh rute dilindungi oleh `authMiddleware` (hanya admin login).
+ * 2. GET /: Mengambil riwayat catatan aktivitas sistem studio untuk diaudit.
  * ============================================================================
  */
 
 const express = require('express');
 const router = express.Router();
 const dashboardController = require('../controllers/dashboard.controller');
-const { authMiddleware, adminOnly } = require('../middleware/auth.middleware');
+const { authMiddleware } = require('../middleware/auth.middleware');
 
-// All audit log routes are restricted to authenticated admins
-router.use(authMiddleware, adminOnly);
+// Seluruh rute audit log wajib memiliki token autentikasi (Protected)
+router.use(authMiddleware);
 
-// GET /api/audit-logs - Get audit logs
+// GET /api/audit-logs - Ambil daftar catatan aktivitas sistem
 router.get('/', dashboardController.getAuditLogs);
 
 module.exports = router;

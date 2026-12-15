@@ -1,11 +1,15 @@
 /**
  * ============================================================================
- * FILE: web/backend/src/models/Schedule.js
+ * Schedule Model (Jadwal Siaran Langsung) - src/models/Schedule.js
  * ============================================================================
- * FUNGSI UTAMA:
- * Definisi skema tabel `schedules` (Agenda Siaran Streaming Mingguan).
- * Menyimpan judul, deskripsi, waktu mulai (`scheduled_at` format UTC),
- * kategori game, status siaran ('upcoming', 'live', 'done'), dan tautan streaming YouTube.
+ * 
+ * Fungsi File:
+ * 1. Mendefinisikan tabel 'schedules' untuk agenda live stream kreator.
+ * 2. Menyimpan waktu siaran (scheduled_at), judul, kategori game, dan platform.
+ * 3. Menyimpan link YouTube dan link gambar thumbnail/banner.
+ * 4. Menyimpan informasi tamu kolaborasi (collab_guest & collab_social).
+ * 5. Mengelola status siaran: 'upcoming', 'live', 'done', 'archived'.
+ * 6. Menyimpan waktu mulai aktual (live_started_at) dan waktu selesai otomatis (auto_done_at).
  * ============================================================================
  */
 
@@ -86,19 +90,19 @@ const Schedule = sequelize.define('Schedule', {
     type: DataTypes.DATE,
     allowNull: true,
     field: 'live_started_at',
-    comment: 'Timestamp when stream actually started (became live)'
+    comment: 'Waktu ketika siaran benar-benar dimulai (menjadi live)'
   },
   auto_done_at: {
     type: DataTypes.DATE,
     allowNull: true,
     field: 'auto_done_at',
-    comment: 'Scheduled time for auto-done (live_started_at + duration)'
+    comment: 'Waktu otomatis selesai yang dijadwalkan (live_started_at + 5 jam)'
   },
   manually_ended: {
     type: DataTypes.BOOLEAN,
     defaultValue: false,
     field: 'manually_ended',
-    comment: 'True if admin manually ended the stream'
+    comment: 'Bernilai true jika admin sengaja mengakhiri siaran sebelum batas auto_done'
   }
 }, {
   tableName: 'schedules',

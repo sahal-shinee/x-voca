@@ -1,10 +1,14 @@
 /**
  * ============================================================================
- * FILE: web/backend/src/models/Todo.js
+ * Todo Model (Daftar Tugas & Deadline Kreator) - src/models/Todo.js
  * ============================================================================
- * FUNGSI UTAMA:
- * Definisi skema tabel `todos` (Checklist Agenda Internal Streamer).
- * Menyimpan daftar tugas, status penyelesaian (`is_completed`), prioritas, dan tenggat waktu.
+ * 
+ * Fungsi File:
+ * 1. Mendefinisikan tabel 'todos' untuk to-do list internal VTuber / Kreator.
+ * 2. Menyimpan judul tugas, deskripsi, tingkat prioritas, status pengerjaan, dan batas waktu (deadline).
+ * 3. Mendukung tag label berbentuk array JSON (misal: ['Asset', 'Streaming', 'Collab']).
+ * 4. Menyimpan tautan sumber daya referensi (resource_info).
+ * 5. Merekam waktu penyelesaian (completed_at) saat status diubah menjadi 'completed'.
  * ============================================================================
  */
 
@@ -50,7 +54,7 @@ const Todo = sequelize.define('Todo', {
     allowNull: true
   },
   tags: {
-    type: DataTypes.JSON,
+    type: DataTypes.JSON, // Disimpan sebagai array string format JSON
     allowNull: true,
     defaultValue: []
   },

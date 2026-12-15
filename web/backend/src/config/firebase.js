@@ -1,30 +1,34 @@
 /**
- * Firebase Config - Re-exports from utils/firebase.helper.js
- *
- * NOTE: Main Firebase logic ada di src/utils/firebase.helper.js
- * File ini ada untuk backward compatibility dengan kode yang import dari './config/firebase'
+ * ============================================================================
+ * Firebase Configuration Bridge - src/config/firebase.js
+ * ============================================================================
+ * 
+ * Fungsi File:
+ * 1. Menjembatani (re-export) seluruh fungsi Firebase dari `src/utils/firebase.helper.js`.
+ * 2. Menjaga backward compatibility untuk controller atau modul yang mengimpor dari folder config.
+ * 3. Menyediakan antarmuka untuk Realtime Database (RTDB) dan Push Notification (FCM).
+ * ============================================================================
  */
 
 const firebaseHelper = require('../utils/firebase.helper');
 
-// Re-export semua fungsi dari firebase.helper
 module.exports = {
-  // Firebase Admin instance
+  // Instance Firebase Admin SDK
   getAdmin: firebaseHelper.getFirebaseAdmin,
 
-  // Schedule operations
+  // Operasi Jadwal Stream (Sync ke Firebase RTDB)
   updateNextSchedule: firebaseHelper.updateNextSchedule,
 
-  // Vote operations
+  // Operasi Voting Game (Sync suara & periode ke Firebase RTDB)
   updateVoteCount: firebaseHelper.updateVoteCount,
   updateVotingPeriod: firebaseHelper.updateVotingPeriod,
   resetVotingPeriod: firebaseHelper.resetVotingPeriod,
   updateAllGamesVotes: firebaseHelper.updateAllGamesVotes,
 
-  // Broadcasting operations
+  // Operasi Status Siaran Langsung (Broadcasting status)
   updateBroadcasting: firebaseHelper.updateBroadcastingStatus,
 
-  // FCM Push Notification operations
+  // Operasi Push Notification Firebase Cloud Messaging (FCM)
   subscribeTokenToTopic: firebaseHelper.subscribeTokenToTopic,
   sendTopicNotification: firebaseHelper.sendTopicNotification
 };

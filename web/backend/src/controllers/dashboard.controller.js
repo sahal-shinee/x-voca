@@ -1,22 +1,12 @@
 /**
  * ============================================================================
- * FILE: web/backend/src/controllers/dashboard.controller.js
+ * Dashboard Controller (Statistik & Ringkasan Metrik) - src/controllers/dashboard.controller.js
  * ============================================================================
- * FUNGSI UTAMA:
- * Penyedia metrik analitik ringkas untuk layar utama Studio Admin (DashboardPage).
- * Mengagregasi:
- * 1. Total suara voting yang masuk pada periode bulan berjalan.
- * 2. Status kesiapan siaran langsung kreator (broadcasting status).
- * 3. Agenda siaran streaming terdekat (next upcoming schedule).
- * 4. Daftar 10 aktivitas log audit terbaru untuk pemantauan keamanan operasional.
- *
- * RELASI ANTAR FILE:
- * - Mengimpor model `Game`, `Schedule`, `Vote`, `AuditLog`, `User` dari `../models`.
- * - Dipanggil oleh rute `src/routes/dashboard.routes.js`.
- *
- * POIN PENJELASAN UNTUK GURU / PENGUJI:
- * - "Dashboard dirancang untuk memberikan gambaran cepat (helicopter view) dalam 3 detik pertama
- *   saat kreator membuka Studio Admin."
+ * 
+ * Fungsi File:
+ * 1. Menghimpun seluruh data statistik ringkasan untuk layar beranda Admin & Mobile (`getDashboardStats`).
+ * 2. Mengambil riwayat catatan aktivitas sistem (`getAuditLogs`).
+ * 3. Memperbarui status siaran langsung VTuber secara cepat (`updateLiveStatus`).
  * ============================================================================
  */
 
@@ -48,30 +38,29 @@ const getTimeAgo = (date) => {
  */
 const getDashboardStats = async (req, res) => {
   try {
-    // Format periode saat ini (YYYY-MM) untuk filter data bulan berjalan
     const currentPeriod = new Date().toISOString().slice(0, 7);
 
-    // Ambil format periode bulan lalu untuk perhitungan tren persentase pertumbuhan
+    // Get previous month period
     const prevDate = new Date();
     prevDate.setMonth(prevDate.getMonth() - 1);
     const previousPeriod = prevDate.toISOString().slice(0, 7);
 
-    // Hitung total suara voting bulan berjalan dengan fungsi agregasi SUM di MySQL
+    // Get total votes for current period
     const currentVotes = await Game.sum('vote_count', {
       where: { period_key: currentPeriod }
     }) || 0;
 
-    // Hitung total suara voting bulan sebelumnya sebagai pembanding
+    // Get total votes for previous period
     const previousVotes = await Game.sum('vote_count', {
       where: { period_key: previousPeriod }
     }) || 0;
 
-    // Hitung persentase kenaikan/penurunan suara ((current - previous) / previous * 100)
+    // Calculate vote change percentage
     const voteChange = previousVotes > 0
       ? Math.round(((currentVotes - previousVotes) / previousVotes) * 100)
       : currentVotes > 0 ? 100 : 0;
 
-    // Hitung jumlah siaran yang akan datang dalam jendela 7 hari ke depan
+    // Get upcoming schedules count (next 7 days)
     const sevenDaysLater = new Date();
     sevenDaysLater.setDate(sevenDaysLater.getDate() + 7);
 
@@ -85,14 +74,14 @@ const getDashboardStats = async (req, res) => {
       }
     });
 
-    // Hitung total agenda siaran yang telah tuntas dilaksanakan (done/archived)
+    // Get completed/archived schedules count
     const completedSchedules = await Schedule.count({
       where: {
         status: { [Op.in]: ['done', 'archived'] }
       }
     });
 
-    // Periksa apakah sedang ada siaran live yang sedang berlangsung
+    // Get active broadcast (schedule with status 'live')
     const activeBroadcast = await Schedule.findOne({
       where: {
         status: 'live'
@@ -101,11 +90,11 @@ const getDashboardStats = async (req, res) => {
       attributes: ['id', 'title', 'game_category', 'scheduled_at', 'youtube_url']
     });
 
-    // Ambil game dengan perolehan suara terbanyak nomor 1 untuk badge 'Top Voted'
+    // Get top voted game for current period (only accepted/playing games)
     const topVotedGame = await Game.findOne({
       where: {
         period_key: currentPeriod,
-        status: { [Op.in]: ['accepted', 'playing'] } // Hanya game yang sudah disetujui admin
+        status: { [Op.in]: ['accepted', 'playing'] }
       },
       order: [['vote_count', 'DESC']],
       attributes: ['id', 'title', 'vote_count']

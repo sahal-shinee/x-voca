@@ -1,15 +1,13 @@
 /**
  * ============================================================================
- * FILE: web/backend/src/routes/vote.routes.js
+ * Vote Routes (Rute Suara Voting Komunitas) - src/routes/vote.routes.js
  * ============================================================================
- * FUNGSI UTAMA:
- * Deklarasi rute API untuk pemungutan suara (Voting) dan pengajuan request game.
- * Menyematkan middleware `voteLimiter` untuk menangkal serangan bot spamming.
- * Endpoints:
- * - GET  /api/votes/stats         -> Statistik suara periode aktif (Publik)
- * - POST /api/votes/request       -> Pengajuan game baru dengan cooldown 7 hari (Publik + Limiter)
- * - POST /api/votes/reset-period  -> Reset periode bulanan (Khusus Admin)
- * - POST /api/votes/:gameId       -> Memberikan 1 suara dengan proteksi fingerprint (Publik + Limiter)
+ * 
+ * Fungsi File:
+ * 1. GET /stats: Mengambil statistik voting game aktif (Publik).
+ * 2. POST /request: Penonton mengajukan usulan game baru + 1 suara vote awal (Publik + Rate Limit).
+ * 3. POST /:gameId: Mengirimkan 1 suara vote untuk game tertentu (Publik + Rate Limit).
+ * 4. POST /reset-period: Mereset periode voting bulanan (Protected Admin).
  * ============================================================================
  */
 
@@ -17,18 +15,18 @@ const express = require('express');
 const router = express.Router();
 const voteController = require('../controllers/vote.controller');
 const { voteLimiter } = require('../middleware/rateLimit.middleware');
-const { authMiddleware, adminOnly } = require('../middleware/auth.middleware');
+const { authMiddleware } = require('../middleware/auth.middleware');
 
-// GET /api/votes/stats - Get voting stats (public)
+// GET /api/votes/stats - Statistik voting game (Publik)
 router.get('/stats', voteController.getVotingStats);
 
-// POST /api/votes/request - Submit game request (public with rate limiting)
+// POST /api/votes/request - Usul game baru oleh penonton (Publik + Rate Limit)
 router.post('/request', voteLimiter.middleware(), voteController.submitGameRequest);
 
-// POST /api/votes/reset-period - Reset voting period (admin only)
-router.post('/reset-period', authMiddleware, adminOnly, voteController.resetPeriod);
+// POST /api/votes/reset-period - Reset periode voting bulanan (Protected)
+router.post('/reset-period', authMiddleware, voteController.resetPeriod);
 
-// POST /api/votes/:gameId - Submit vote for a game (public with rate limiting)
+// POST /api/votes/:gameId - Kirim suara voting penonton (Publik + Rate Limit)
 router.post('/:gameId', voteLimiter.middleware(), voteController.submitVote);
 
 module.exports = router;

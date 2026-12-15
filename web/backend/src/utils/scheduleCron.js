@@ -1,34 +1,24 @@
 /**
  * ============================================================================
- * FILE: web/backend/src/utils/scheduleCron.js
+ * Schedule & Todo Cron Jobs - src/utils/scheduleCron.js
  * ============================================================================
- * FUNGSI UTAMA:
- * Mesin penjadwalan otomatis (Cron Job) untuk status siaran langsung.
- * Mengatur:
- * 1. Pengecekan berkala (tiap 1 menit) terhadap jadwal berstatus 'upcoming'.
- * 2. Jika waktu jadwal sudah tercapai (`scheduled_at <= now`), status otomatis beralih ke 'live'.
- * 3. Sinkronisasi jadwal live yang baru aktif ke Firebase Realtime Database.
- *
- * RELASI ANTAR FILE:
- * - Mengimpor model `Schedule` dari `../models`.
- * - Dijalankan pada saat booting di `server.js` dan dipanggil secara lazy di `app.js`.
+ * 
+ * Fungsi File:
+ * 1. Menjalankan robot pengecekan otomatis secara periodik (tiap 1 menit).
+ * 2. Transisi Jadwal & Game Otomatis:
+ *    - 'upcoming' → 'live': Jika waktu scheduled_at <= waktu sekarang.
+ *    - Ketika jadwal 'live', game terkait otomatis berubah status menjadi 'playing'.
+ *    - 'live' → 'done': Jika siaran sudah berjalan lebih dari 5 jam (STREAM_DURATION_HOURS).
+ *    - Ketika jadwal 'done', game terkait otomatis berubah status menjadi 'done'.
+ * 3. Mengirimkan Push Notification FCM ke penonton saat live dimulai.
+ * 4. Pengecekan Deadline To-Do List:
+ *    - Mengirimkan Push Notification alert ke topik 'creator_alerts' jika ada tugas
+ *      yang deadline-nya tinggal 2 jam lagi.
  * ============================================================================
- */
-
-/**
- * Schedule Cron Jobs
- *
- * Automatically update schedule statuses based on time:
- * - upcoming → live: when scheduled_at <= now
- * - live → done: when live for more than STREAM_DURATION_HOURS
- *
- * Also auto-update game statuses:
- * - When schedule goes live → game status becomes 'playing'
- * - When schedule goes done → game status becomes 'done'
  */
 
 const { Schedule, Game, Todo } = require('../models');
-const { updateNextSchedule, clearNextSchedule, sendTopicNotification } = require('./firebase.helper');
+const { updateNextSchedule, sendTopicNotification } = require('./firebase.helper');
 const { Op } = require('sequelize');
 
 // Stream duration before auto-archive (in hours)
@@ -245,26 +235,6 @@ const updateScheduleStatuses = async () => {
         }
       } else {
         console.log(`[Cron] No game found for archive category: "${schedule.game_category}"`);
-      }
-    }
-
-    // Sinkronkan jadwal aktif/mendatang berikutnya ke Firebase jika ada siaran yang selesai (toDone)
-    if (changes.toDone > 0) {
-      const nextRemaining = await Schedule.findOne({
-        where: { status: 'live' },
-        order: [['scheduled_at', 'DESC']]
-      }) || await Schedule.findOne({
-        where: {
-          status: 'upcoming',
-          scheduled_at: { [Op.gt]: now }
-        },
-        order: [['scheduled_at', 'ASC']]
-      });
-
-      if (nextRemaining) {
-        await updateNextSchedule(nextRemaining);
-      } else {
-        await clearNextSchedule();
       }
     }
 

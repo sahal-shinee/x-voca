@@ -1,14 +1,14 @@
 /**
  * ============================================================================
- * FILE: web/backend/src/controllers/todo.controller.js
+ * Todo Controller (Manajemen Tugas & Deadline Kreator) - src/controllers/todo.controller.js
  * ============================================================================
- * FUNGSI UTAMA:
- * Pengendali fitur to-do list internal kreator untuk persiapan agenda siaran.
- * Mengatur operasi CRUD (Create, Read, Update, Delete) catatan kerja dan checklist prioritas.
- *
- * RELASI ANTAR FILE:
- * - Mengimpor model `Todo` dari `../models`.
- * - Dipanggil oleh rute `src/routes/todo.routes.js`.
+ * 
+ * Fungsi File:
+ * 1. Mengambil seluruh daftar to-do list dengan filter status & prioritas (`getTodos`).
+ * 2. Mengambil satu detail todo berdasarkan ID (`getTodoById`).
+ * 3. Menambahkan tugas baru dan otomatis mengirim notifikasi FCM jika prioritas 'urgent' (`createTodo`).
+ * 4. Memperbarui status tugas (pending -> in_progress -> completed) dan deadline (`updateTodo`).
+ * 5. Menghapus tugas dari sistem (`deleteTodo`).
  * ============================================================================
  */
 

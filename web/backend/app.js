@@ -1,24 +1,17 @@
 /**
  * ============================================================================
- * FILE: web/backend/app.js
+ * X-VOCA Backend - Konfigurasi Utama Express App (app.js)
  * ============================================================================
- * FUNGSI UTAMA:
- * Pusat konfigurasi instance aplikasi Express.js.
- * Mengatur pengamanan header HTTP (Security Hardening), pembatasan akses domain (CORS),
- * penguraian payload JSON, pembatasan laju request (Rate Limiting), pendaftaran
- * seluruh modul rute API (`/api/*`), dan penanganan terpusat error 404 serta 500.
- *
- * RELASI ANTAR FILE:
- * - Mengimpor `./src/routes/*`         -> Rute modul fitur (auth, admin, game, vote, dll.).
- * - Mengimpor `./src/middleware/*`     -> Rate limiter & error handler global.
- * - Mengimpor `./src/config/firebase`  -> Inisialisasi Firebase untuk event broadcast.
- * - Diekspor ke `./server.js`          -> Dipanggil untuk di-listen pada port HTTP.
- *
- * POIN PENJELASAN UNTUK GURU / PENGUJI:
- * 1. "Kami memasang security headers manual (mirip Helmet) untuk mencegah serangan
- *    XSS, Clickjacking, dan MIME sniffing."
- * 2. "CORS dikonfigurasi dinamis agar aman di localhost development, namun fleksibel
- *    mendukung deployment Vercel dan aplikasi Flutter mobile tanpa kendala."
+ * 
+ * Fungsi File:
+ * 1. Menginisialisasi framework Express.js.
+ * 2. Mengatur HTTP Security Headers (Anti-XSS, Anti-Clickjacking, Sniffing).
+ * 3. Mengatur Cross-Origin Resource Sharing (CORS) agar aman diakses Web & Mobile.
+ * 4. Mengatur Body Parser (JSON dan URL-Encoded).
+ * 5. Mendaftarkan Rate Limiter global untuk pencegahan serangan brute-force / DDoS.
+ * 6. Memetakan seluruh rute API publik dan privat (Admin).
+ * 7. Menyediakan endpoint Health Check dan Cron Webhook.
+ * 8. Menangani error secara global (404 Not Found & Global Error Handler).
  * ============================================================================
  */
 
@@ -27,9 +20,7 @@ require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 
-// ============================================================
-// IMPORT MODUL RUTE (ROUTES)
-// ============================================================
+// Import rute-rute endpoint
 const authRoutes = require('./src/routes/auth.routes');
 const adminRoutes = require('./src/routes/admin.routes');
 const scheduleRoutes = require('./src/routes/schedule.routes');
@@ -43,48 +34,36 @@ const todoRoutes = require('./src/routes/todo.routes');
 const youtubeRoutes = require('./src/routes/youtube.routes');
 const notificationRoutes = require('./src/routes/notification.routes');
 
-// ============================================================
-// IMPORT MIDDLEWARE GLOBAL
-// ============================================================
+// Import middleware keamanan & error handling
 const { globalLimiter } = require('./src/middleware/rateLimit.middleware');
 const { errorHandler, notFoundHandler } = require('./src/middleware/errorHandler');
 
-// Inisialisasi Firebase Cloud Services
+// Inisialisasi Firebase Realtime Database & FCM
 const firebaseDb = require('./src/config/firebase');
 
-// Inisialisasi instance aplikasi Express
 const app = express();
 
 // ============================================================
-// KEAMANAN TINGKAT SERVER (SECURITY HEADERS HARDENING)
+// 1. SECURITY HEADERS (Perlindungan Header HTTP)
 // ============================================================
-// Menyembunyikan header 'x-powered-by: Express' agar peretas tidak mengetahui teknologi server kita
-app.disable('x-powered-by');
-
 app.use((req, res, next) => {
-  // Mencegah eksekusi script jahat di peramban pengguna (Anti-XSS)
+  // Mencegah serangan Cross-Site Scripting (XSS)
   res.setHeader('X-XSS-Protection', '1; mode=block');
-  // Mencegah peramban menebak tipe konten file selain header yang didefinisikan (Anti-MIME Sniffing)
+  // Mencegah browser menebak MIME-type di luar yang dideklarasikan
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  // Melarang website kita di-embed di dalam iframe website lain (Anti-Clickjacking)
+  // Mencegah website di-embed di dalam iframe (Anti-Clickjacking)
   res.setHeader('X-Frame-Options', 'DENY');
-  // Membatasi pengiriman informasi referrer saat pengguna berpindah domain
+  // Mengontrol informasi referrer yang dikirim saat navigasi keluar
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  // Membatasi akses sensor perangkat keras yang tidak dibutuhkan website (kamera, mic, GPS)
-  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
-  // Memaksa peramban menggunakan protokol aman HTTPS di server produksi
-  if (process.env.NODE_ENV === 'production') {
-    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
-  }
-  // Kebijakan sumber konten (Content Security Policy)
+  // Content Security Policy dasar
   res.setHeader('Content-Security-Policy', "default-src 'self'");
   next();
 });
 
 // ============================================================
-// KONFIGURASI CORS (CROSS-ORIGIN RESOURCE SHARING)
+// 2. CORS (Cross-Origin Resource Sharing)
 // ============================================================
-// Daftar domain yang diberi izin mengakses API ini
+// Daftar domain yang diizinkan memanggil backend API
 const allowedOrigins = [
   'http://localhost:5173',
   'http://127.0.0.1:5173',
@@ -97,21 +76,21 @@ const allowedOrigins = [
 
 const corsOptions = {
   origin: (origin, callback) => {
-    // Izinkan request tanpa origin (seperti dari mobile app Flutter, curl, atau Postman)
+    // Izinkan request tanpa origin (seperti aplikasi Mobile Android, curl, Postman)
     if (!origin) return callback(null, true);
+    // Di mode development, izinkan semua origin lokal
     if (process.env.NODE_ENV !== 'production') {
       return callback(null, true);
     }
-    // Periksa apakah domain request ada di dalam whitelist allowedOrigins
+    // Periksa apakah origin terdaftar di whitelist
     if (allowedOrigins.includes(origin)) {
       return callback(null, true);
     }
-    // Mendukung otomatis domain preview deployment Vercel (*.vercel.app)
+    // Izinkan deployment domain Vercel dan preview URLs
     if (/^https:\/\/([a-zA-Z0-9_-]+\.)*vercel\.app$/.test(origin)) {
       return callback(null, true);
     }
-    // Tolak domain tidak dikenal secara halus tanpa membuat server crash
-    return callback(null, false);
+    return callback(new Error('Not allowed by CORS'));
   },
   methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-CSRF-Token', 'x-user-id'],
@@ -119,17 +98,20 @@ const corsOptions = {
 };
 app.use(cors(corsOptions));
 
-// Parsing payload body request menjadi format JSON (dengan batasan ukuran 10 MB)
+// ============================================================
+// 3. BODY PARSER & PROXY SETTINGS
+// ============================================================
+// Mendukung payload JSON hingga ukuran 10MB (misal untuk gambar base64 atau data panjang)
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
 
-// Mempercayai header reverse proxy (seperti Nginx atau Cloudflare) untuk akurasi Alamat IP
+// Percayai proxy pertama (diperlukan untuk rate limiter saat di balik Nginx/Vercel/Railway)
 app.set('trust proxy', 1);
 
-// Menjalankan Rate Limiter global untuk mencegah serangan spamming dan DDoS ringan
+// Menerapkan pembatas request global (Global Rate Limiter)
 app.use(globalLimiter.middleware());
 
-// Pencatatan log request sederhana saat berada dalam mode pengembangan (development)
+// Pencatatan request (hanya aktif saat mode development)
 if (process.env.NODE_ENV === 'development') {
   app.use((req, res, next) => {
     console.log(`[${new Date().toISOString()}] ${req.method} ${req.path}`);
@@ -138,13 +120,15 @@ if (process.env.NODE_ENV === 'development') {
 }
 
 // ============================================================
-// PENDAFTARAN RUTE API (ROUTES REGISTRATION)
+// 4. HEALTH CHECK & CRON WEBHOOK
 // ============================================================
 
-// Mengimpor handler cron job pembaruan status jadwal
 const { updateScheduleStatuses } = require('./src/utils/scheduleCron');
 
-// Endpoint Health Check: Mengonfirmasi bahwa server berjalan sehat
+/**
+ * Health Check Endpoint
+ * Digunakan oleh uptime monitor (misal: UptimeRobot, Vercel health) untuk memastikan server menyala
+ */
 app.get(['/', '/health', '/api/health'], (req, res) => {
   res.json({
     success: true,
@@ -158,7 +142,11 @@ app.get(['/', '/health', '/api/health'], (req, res) => {
   });
 });
 
-// Endpoint Webhook Cron Job untuk auto-update jadwal jika dipanggil oleh scheduler eksternal
+/**
+ * Cron Webhook Endpoint
+ * Dipanggil secara periodik oleh layanan cron eksternal (Vercel Cron / cron-job.org)
+ * untuk memperbarui status jadwal live stream & game secara otomatis
+ */
 app.get(['/cron/schedules', '/api/cron/schedules'], async (req, res) => {
   try {
     const result = await updateScheduleStatuses();
@@ -173,23 +161,27 @@ app.get(['/cron/schedules', '/api/cron/schedules'], async (req, res) => {
   }
 });
 
-// 1. Rute Autentikasi Admin (Login & Profil)
+// ============================================================
+// 5. REGISTRASI RUTE API (ROUTING)
+// ============================================================
+
+// Rute Autentikasi (Login publik, refresh token, profil)
 app.use('/auth', authRoutes);
 app.use('/api/auth', authRoutes);
 
-// 2. Rute Khusus Admin Studio (Semua rute di dalamnya terlindungi JWT dan role adminOnly)
+// Rute Admin Studio (Wajib memiliki token JWT dengan role Admin)
 app.use('/api/admin', adminRoutes);
 
-// 3. Rute Publik (Dapat diakses oleh seluruh penonton tanpa login)
-app.use('/api/schedules', scheduleRoutes);          // Kalender siaran streaming
-app.use('/api/games', gameRoutes);                  // Katalog game untuk voting
-app.use('/api/votes', voteRoutes);                  // Submit vote & request game penonton
-app.use('/api/content', contentRoutes);              // Arsip video siaran (Content Guide)
-app.use('/api/collab-requests', collabRequestRoutes);// Usulan kolaborasi streamer
-app.use('/api/notifications', notificationRoutes);  // Notifikasi push topic
-app.use('/api/todos', todoRoutes);                  // Checklist agenda internal streamer
+// Rute Publik (Bisa diakses penonton web tanpa login)
+app.use('/api/schedules', scheduleRoutes);          // Jadwal live streaming
+app.use('/api/games', gameRoutes);                  // Daftar game & usulan penonton
+app.use('/api/votes', voteRoutes);                  // Voting game bulanan
+app.use('/api/content', contentRoutes);              // Panduan konten & lore VTuber
+app.use('/api/collab-requests', collabRequestRoutes); // Formulir permohonan kolaborasi
+app.use('/api/notifications', notificationRoutes);    // Notifikasi sistem & FCM token
+app.use('/api/todos', todoRoutes);                  // To-do list kreator & deadline
 
-// 4. Rute Tambahan untuk Kompatibilitas Lintas Versi
+// Rute Kompatibilitas Legacy (Untuk mendukung client lama jika ada)
 app.use('/dashboard', dashboardRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/api/dashboard', dashboardRoutes);
@@ -201,13 +193,13 @@ app.use('/api/youtube', youtubeRoutes);
 app.use('/api/api/youtube', youtubeRoutes);
 
 // ============================================================
-// PENANGANAN ERROR GLOBAL (ERROR HANDLING LAYER)
+// 6. ERROR HANDLING (Penanganan Kesalahan)
 // ============================================================
 
-// Menangkap request ke endpoint URL yang tidak terdaftar (HTTP 404 Not Found)
+// Menangkap URL yang tidak terdaftar (404 Not Found)
 app.use(notFoundHandler);
 
-// Menangkap seluruh exception tak terduga (HTTP 500) agar server tetap stabil
+// Menangkap seluruh error server yang tidak tertangani (500 Internal Server Error)
 app.use(errorHandler);
 
 module.exports = app;

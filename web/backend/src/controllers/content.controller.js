@@ -1,24 +1,16 @@
 /**
  * ============================================================================
- * FILE: web/backend/src/controllers/content.controller.js
+ * Content Controller (Panduan Konten & Lore VTuber) - src/controllers/content.controller.js
  * ============================================================================
- * FUNGSI UTAMA:
- * Pengendali katalog arsip rekaman siaran (Video On Demand / Content Guide).
- * Mengatur:
- * 1. Pengambilan katalog video dengan pagination, pencarian, dan pemfilteran kategori game.
- * 2. Penetapan video spotlight utama (is_featured toggle) yang disematkan di halaman depan.
- * 3. Kalkulasi metrik agregat: total durasi siaran, kategori unik, dan video baru 7 hari terakhir.
- * 4. Penambahan dan pengeditan metadata video YouTube (judul, thumbnail, durasi).
- *
- * RELASI ANTAR FILE:
- * - Mengimpor model `ContentGuide`, `User`, `AuditLog` dari `../models`.
- * - Mengimpor `triggerContentUpdate` dari `../utils/firebase.helper`.
- * - Dipanggil oleh rute `src/routes/content.routes.js`.
- *
- * POIN PENJELASAN UNTUK GURU / PENGUJI:
- * - "Fitur spotlight memungkinkan kreator memilih video terbaik untuk diputar langsung
- *   oleh penonton di landing page tanpa dialihkan ke aplikasi luar."
- * - "Statistik total durasi dihitung secara dinamis dari database dan diformat ke jam & menit."
+ * 
+ * Fungsi File:
+ * 1. Mengambil daftar video/playlist panduan penonton dengan filter tag (`getContents`).
+ * 2. Mengambil satu detail konten berdasarkan ID (`getContentById`).
+ * 3. Mengambil statistik panduan konten (`getContentStats`).
+ * 4. Mengambil daftar kategori konten (Zatsu, Live2D, Indie, dll) (`getContentCategories`).
+ * 5. Menambahkan panduan konten baru ke database (`createContent`).
+ * 6. Mengedit data panduan konten (`updateContent`).
+ * 7. Menghapus panduan konten (`deleteContent`).
  * ============================================================================
  */
 
@@ -74,32 +66,29 @@ const formatRelativeDate = (date) => {
 };
 
 /**
- * Ambil metrik agregat konten (total stream, total jam siaran, kategori unik)
+ * Get content stats (aggregate)
  * GET /api/content/stats
  */
 const getContentStats = async (req, res) => {
   try {
-    // Ambil seluruh video aktif yang diset publik (is_visible: true)
     const contents = await ContentGuide.findAll({
       where: { is_visible: true },
       attributes: ['created_at', 'video_count', 'total_duration', 'game_tag']
     });
 
-    // Hitung total video dan arsip siaran secara dinamis
+    // Real-time count of total video archives
     const totalVideos = contents.length;
     const totalStreams = contents.length;
 
-    // Kumpulkan kumpulan kategori unik menggunakan JavaScript Set (menghilangkan duplikasi)
+    // Count unique categories
     const categoriesSet = new Set(contents.map(c => c.game_tag).filter(Boolean));
     const totalCategories = categoriesSet.size;
 
-    // Kalkulasi akumulasi total menit siaran dari format string durasi (misal: "48.5 Jam", "2h 30m")
+    // Calculate total hours from total_duration (supports "48.5 Jam", "19 Jam", or "Xh Ym")
     let totalMinutes = 0;
     contents.forEach(c => {
       if (c.total_duration) {
-        // Regex pencocokan format teks bahasa Indonesia (contoh: "12.5 jam")
         const indonesianMatch = c.total_duration.match(/([\d.]+)\s*jam/i);
-        // Regex pencocokan format ISO / standar (contoh: "3h 45m")
         const hourMatch = c.total_duration.match(/(\d+)h/i);
         const minMatch = c.total_duration.match(/(\d+)m/i);
         if (indonesianMatch) {
@@ -109,17 +98,16 @@ const getContentStats = async (req, res) => {
           if (minMatch) totalMinutes += parseInt(minMatch[1], 10);
         }
       } else {
-        // Fallback default: diasumsikan 60 menit per siaran jika durasi tidak tercatat
         totalMinutes += 60;
       }
     });
 
-    // Hitung berapa banyak konten baru yang diunggah dalam 7 hari terakhir
+    // Count new content (last 7 days)
     const sevenDaysAgo = new Date();
     sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
     const newContent = contents.filter(c => new Date(c.created_at) >= sevenDaysAgo).length;
 
-    // Konversi total akumulasi menit ke tampilan format ramah pengguna (contoh: "142j 15m")
+    // Format hours display
     const hoursDisplay = formatDuration(totalMinutes);
 
     return res.status(200).json({
@@ -386,7 +374,7 @@ const createContent = async (req, res) => {
       sort_order
     } = req.body;
 
-    // Validasi field wajib: Judul dan URL video YouTube
+    // Validate required fields
     if (!title || !youtube_url) {
       return res.status(400).json({
         success: false,
@@ -395,16 +383,14 @@ const createContent = async (req, res) => {
       });
     }
 
-    // Normalisasi fallback nilai atribut
     const resolvedThumbnail = thumbnail_url || thumbnail || null;
     const resolvedCategory = game_tag || category || 'Lainnya';
     const resolvedVisible = is_visible !== undefined ? Boolean(is_visible) : true;
     const resolvedFeatured = is_featured !== undefined ? Boolean(is_featured) : false;
     const resolvedSortOrder = sort_order !== undefined ? parseInt(sort_order, 10) : 1;
 
-    // Simpan entri konten baru ke database
     const content = await ContentGuide.create({
-      user_id: req.userId || 1, // ID admin pemilik konten
+      user_id: req.userId || 1,
       title: title.trim(),
       game_tag: resolvedCategory.trim(),
       youtube_url: youtube_url.trim(),
@@ -417,7 +403,7 @@ const createContent = async (req, res) => {
       sort_order: resolvedSortOrder
     });
 
-    // Catat log audit aktivitas penambahan konten arsip
+    // Create audit log
     try {
       await AuditLog.create({
         action_type: 'content_added',
@@ -428,7 +414,7 @@ const createContent = async (req, res) => {
       console.warn('AuditLog creation skipped for content:', logErr.message);
     }
 
-    // Picu pembaruan real-time ke Firebase RTDB agar landing page viewer langsung terupdate
+    // Broadcast real-time update via Firebase
     try {
       await triggerContentUpdate();
     } catch (fbErr) {

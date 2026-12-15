@@ -1,26 +1,14 @@
 /**
  * ============================================================================
- * FILE: web/backend/src/controllers/game.controller.js
+ * Game Controller (Manajemen Game & Usulan Penonton) - src/controllers/game.controller.js
  * ============================================================================
- * FUNGSI UTAMA:
- * Pengendali data master game dan siklus hidup (lifecycle) moderasi game di X-VOCA.
- * Mengatur:
- * 1. Pengambilan daftar game dengan kalkulasi persentase suara dinamis.
- * 2. Penambahan game baru oleh kreator atau dari penonton.
- * 3. Pembaruan status game (requested -> accepted -> playing -> done).
- * 4. Penghapusan game dari basis data disertai pencatatan audit log.
- * 5. Pengambilan daftar periode historis (period_key).
- *
- * RELASI ANTAR FILE:
- * - Mengimpor model `Game`, `Vote`, `AuditLog` dari `../models`.
- * - Mengimpor helper Firebase `updateVoteCount`, `pushNotification`, `sendTopicNotification` dari `../utils/firebase.helper`.
- * - Dipanggil oleh rute di `src/routes/game.routes.js`.
- *
- * POIN PENJELASAN UNTUK GURU / PENGUJI:
- * 1. "Persentase suara dihitung secara matematis di server (`(vote_count / totalVotes) * 100`)
- *    sehingga klien langsung menerima data yang sudah siap divisualisasikan."
- * 2. "Setiap perubahan status game otomatis memicu audit log dan sinkronisasi ke Firebase RTDB,
- *    sehingga dashboard admin dan halaman publik selalu selaras."
+ * 
+ * Fungsi File:
+ * 1. Mengambil daftar game beserta peringkat perolehan voting bulanan (`getGames`).
+ * 2. Mengambil detail game spesifik berdasarkan ID (`getGameById`).
+ * 3. Menambahkan usulan game baru (baik dari penonton maupun admin) (`createGame`).
+ * 4. Memoderasi status game: 'requested' -> 'accepted' -> 'playing' -> 'done' (`updateGameStatus`).
+ * 5. Menghapus game dari daftar usulan / katalog (`deleteGame`).
  * ============================================================================
  */
 
@@ -29,17 +17,17 @@ const { updateVoteCount, updateAllGamesVotes, pushNotification, sendTopicNotific
 const { Op, fn, col, literal } = require('sequelize');
 
 /**
- * Endpoint: GET /api/games
- * Mengambil daftar game dengan filter status, periode bulan, pencarian kata kunci, dan urutan
+ * Get all games with voting stats
+ * GET /api/games
+ * Query: status, period_key, sort, search
  */
 const getGames = async (req, res) => {
   try {
     const { period_key, status, sort = 'vote_count', search } = req.query;
 
-    // Default ke periode bulan aktif jika parameter period_key tidak disertakan
+    // Default to current month if no period_key provided
     const currentPeriod = period_key || new Date().toISOString().slice(0, 7);
 
-    // Kriteria pencarian basis data
     const where = { period_key: currentPeriod };
     if (status) {
       where.status = status;
@@ -51,26 +39,26 @@ const getGames = async (req, res) => {
       ];
     }
 
-    // Menentukan urutan pengembalian data
+    // Determine sort order
     let order;
     if (sort === 'title') {
       order = [['title', 'ASC']];
     } else if (sort === 'status') {
       order = [['status', 'ASC']];
     } else {
-      order = [['vote_count', 'DESC']]; // Default: peringkat suara tertinggi ke terendah
+      order = [['vote_count', 'DESC']]; // default: by votes
     }
 
-    // Eksekusi query ke MySQL
+    // Get all games
     const games = await Game.findAll({
       where,
       order
     });
 
-    // Menghitung akumulasi total seluruh suara untuk perhitungan persentase
+    // Calculate total votes for percentage
     const totalVotes = games.reduce((sum, game) => sum + (game.vote_count || 0), 0);
 
-    // Menyisipkan nilai persentase suara (dibulatkan 1 desimal) ke setiap objek game
+    // Add percentage to each game
     const gamesWithPercentage = games.map(game => ({
       ...game.toJSON(),
       vote_percentage: totalVotes > 0
@@ -99,12 +87,13 @@ const getGames = async (req, res) => {
 };
 
 /**
- * Endpoint: GET /api/games/:id
- * Mengambil detail satu data game berdasarkan Primary Key (ID)
+ * Get game by ID
+ * GET /api/games/:id
  */
 const getGameById = async (req, res) => {
   try {
     const { id } = req.params;
+
     const game = await Game.findByPk(id);
 
     if (!game) {
@@ -131,8 +120,8 @@ const getGameById = async (req, res) => {
 };
 
 /**
- * Endpoint: POST /api/games (Admin Only)
- * Menambahkan game baru langsung oleh kreator ke dalam sistem
+ * Create new game
+ * POST /api/games
  */
 const createGame = async (req, res) => {
   try {
@@ -146,7 +135,7 @@ const createGame = async (req, res) => {
       requester_info
     } = req.body;
 
-    // Validasi judul wajib diisi
+    // Validate required fields
     if (!title) {
       return res.status(400).json({
         success: false,
@@ -155,10 +144,9 @@ const createGame = async (req, res) => {
       });
     }
 
-    // Periode bulan aktif (format: YYYY-MM)
+    // Generate period key (YYYY-MM format)
     const period_key = new Date().toISOString().slice(0, 7);
 
-    // Buat entitas game baru di basis data MySQL
     const game = await Game.create({
       title,
       genre,
@@ -171,14 +159,14 @@ const createGame = async (req, res) => {
       period_key
     });
 
-    // Hitung persentase dan sinkronkan efek samping (Audit Log, Firebase, Notifikasi)
+    // Jalankan audit log, sinkronisasi Firebase, dan notifikasi secara paralel agar respons lebih cepat
     const totalVotes = await Game.sum('vote_count', { where: { period_key: game.period_key } }) || 0;
     const percentage = totalVotes > 0 ? Math.round((game.vote_count / totalVotes) * 100 * 10) / 10 : 0;
 
     const sideEffects = [
       AuditLog.create({
         action_type: 'game_requested',
-        detail: added_by === 'viewer' ? 'Viewer mengajukan game baru' : 'Game baru ditambahkan oleh kreator',
+        detail: added_by === 'viewer' ? 'Viewer mengajukan game baru' : 'Game baru ditambahkan',
         sub_detail: title
       }),
       updateVoteCount(game.id, game.vote_count, percentage)
@@ -210,7 +198,7 @@ const createGame = async (req, res) => {
     return res.status(201).json({
       success: true,
       data: game,
-      message: 'Game berhasil ditambahkan ke sistem.'
+      message: 'Game berhasil dibuat.'
     });
   } catch (error) {
     console.error('Create game error:', error);
@@ -223,21 +211,21 @@ const createGame = async (req, res) => {
 };
 
 /**
- * Endpoint: PATCH /api/games/:id/status (Admin Only)
- * Memperbarui siklus moderasi game: 'requested' -> 'accepted' -> 'playing' -> 'done'
+ * Update game status
+ * PATCH /api/games/:id/status
  */
 const updateGameStatus = async (req, res) => {
   try {
     const { id } = req.params;
     const { status } = req.body;
 
-    // Validasi enum status siklus hidup game yang sah
+    // Validate status
     const validStatuses = ['requested', 'accepted', 'playing', 'done'];
     if (!status || !validStatuses.includes(status)) {
       return res.status(400).json({
         success: false,
         data: null,
-        message: 'Status tidak valid. Pilihan yang tersedia: requested, accepted, playing, atau done.'
+        message: 'Status tidak valid. Pilih: requested, accepted, playing, atau done.'
       });
     }
 
@@ -255,7 +243,7 @@ const updateGameStatus = async (req, res) => {
     game.status = status;
     await game.save();
 
-    // Kalkulasi persentase dan sinkronkan Audit Log serta Firebase RTDB
+    // Jalankan audit log dan sinkronisasi Firebase secara paralel agar respons lebih cepat
     const totalVotes = await Game.sum('vote_count', { where: { period_key: game.period_key } }) || 0;
     const percentage = totalVotes > 0 ? Math.round((game.vote_count / totalVotes) * 100 * 10) / 10 : 0;
 
@@ -284,12 +272,13 @@ const updateGameStatus = async (req, res) => {
 };
 
 /**
- * Endpoint: DELETE /api/games/:id (Admin Only)
- * Menghapus data game dari basis data
+ * Delete game
+ * DELETE /api/games/:id
  */
 const deleteGame = async (req, res) => {
   try {
     const { id } = req.params;
+
     const game = await Game.findByPk(id);
 
     if (!game) {
@@ -303,17 +292,17 @@ const deleteGame = async (req, res) => {
     const gameTitle = game.title;
     await game.destroy();
 
-    // Catat tindakan penghapusan ke Audit Log
+    // Create audit log
     await AuditLog.create({
       action_type: 'asset_archived',
-      detail: 'Game dihapus dari daftar master',
+      detail: 'Game dihapus dari daftar',
       sub_detail: gameTitle
     });
 
     return res.status(200).json({
       success: true,
       data: null,
-      message: 'Game berhasil dihapus dari sistem.'
+      message: 'Game berhasil dihapus.'
     });
   } catch (error) {
     console.error('Delete game error:', error);
@@ -325,48 +314,8 @@ const deleteGame = async (req, res) => {
   }
 };
 
-/**
- * Endpoint: GET /api/games/periods
- * Mengambil daftar seluruh riwayat periode voting (bulan-tahun) yang pernah ada
- */
-const getPeriods = async (req, res) => {
-  try {
-    const currentPeriod = new Date().toISOString().slice(0, 7);
-
-    // Ambil nilai unik kolom period_key menggunakan group by
-    const games = await Game.findAll({
-      attributes: ['period_key'],
-      group: ['period_key'],
-      raw: true
-    });
-
-    const periodSet = new Set(games.map(g => g.period_key).filter(Boolean));
-    periodSet.add(currentPeriod);
-
-    // Urutkan dari periode paling baru ke paling lama
-    const sortedPeriods = Array.from(periodSet).sort().reverse();
-
-    return res.status(200).json({
-      success: true,
-      data: sortedPeriods,
-      current_period: currentPeriod,
-      message: 'Daftar periode berhasil diambil.'
-    });
-  } catch (error) {
-    console.error('Get periods error:', error);
-    const currentPeriod = new Date().toISOString().slice(0, 7);
-    return res.status(200).json({
-      success: true,
-      data: [currentPeriod],
-      current_period: currentPeriod,
-      message: 'Menggunakan periode aktif saat ini.'
-    });
-  }
-};
-
 module.exports = {
   getGames,
-  getPeriods,
   getGameById,
   createGame,
   updateGameStatus,

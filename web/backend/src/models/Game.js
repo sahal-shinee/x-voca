@@ -1,11 +1,17 @@
 /**
  * ============================================================================
- * FILE: web/backend/src/models/Game.js
+ * Game Model (Data Game & Usulan Voting) - src/models/Game.js
  * ============================================================================
- * FUNGSI UTAMA:
- * Definisi skema tabel `games` (Kandidat Game Voting Komunitas).
- * Menyimpan judul, genre, URL cover art, perolehan suara (`vote_count`),
- * status siklus hidup ('requested', 'accepted', 'playing', 'done'), dan `period_key` (YYYY-MM).
+ * 
+ * Fungsi File:
+ * 1. Mendefinisikan tabel 'games' untuk daftar game yang siap divote atau dimainkan.
+ * 2. Menyimpan metadata game: judul, genre, publisher, cover_url (gambar cover).
+ * 3. Menyimpan jumlah suara (vote_count) dan periode bulan voting (period_key).
+ * 4. Menyimpan status siklus hidup game:
+ *    - 'requested': Usulan baru dari penonton, menunggu moderasi admin.
+ *    - 'accepted': Disetujui admin dan terbuka untuk divote penonton.
+ *    - 'playing': Sedang dimainkan saat siaran langsung (live stream).
+ *    - 'done': Sudah selesai ditamatkan / dimainkan.
  * ============================================================================
  */
 
@@ -58,7 +64,7 @@ const Game = sequelize.define('Game', {
     field: 'requester_info'
   },
   period_key: {
-    type: DataTypes.STRING(7),
+    type: DataTypes.STRING(7), // Format 'YYYY-MM', misal: '2026-11'
     allowNull: false,
     field: 'period_key'
   }

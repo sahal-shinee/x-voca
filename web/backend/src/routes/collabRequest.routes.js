@@ -1,9 +1,15 @@
 /**
  * ============================================================================
- * FILE: web/backend/src/routes/collabRequest.routes.js
+ * Collab Request Routes (Rute Pengajuan Kolaborasi) - src/routes/collabRequest.routes.js
  * ============================================================================
- * FUNGSI UTAMA:
- * Rute pengajuan kolaborasi streamer (POST publik dengan `collabLimiter`) dan peninjauan oleh admin.
+ * 
+ * Fungsi File:
+ * 1. POST /: Mengirimkan form permohonan kolaborasi (Publik + Rate Limiter anti spam).
+ * 2. GET /stats: Mengambil statistik ajakan kolaborasi (Protected Admin).
+ * 3. GET /: Mengambil daftar antrean permohonan kolaborasi (Protected Admin).
+ * 4. GET /:id: Mengambil detail permohonan kolaborasi (Protected Admin).
+ * 5. PATCH /:id/review: Moderasi terima / tolak ajakan kolaborasi (Protected Admin).
+ * 6. DELETE /:id: Menghapus data permohonan kolaborasi (Protected Admin).
  * ============================================================================
  */
 
@@ -13,11 +19,11 @@ const collabRequestController = require('../controllers/collabRequest.controller
 const { authMiddleware, adminOnly } = require('../middleware/auth.middleware');
 const { collabLimiter } = require('../middleware/rateLimit.middleware');
 
-// Public route: Viewer submits collab request (rate limited to prevent spam)
+// POST /api/collab-requests - Form permohonan publik (Publik + Rate Limiter)
 router.post('/', collabLimiter.middleware(), collabRequestController.createCollabRequest);
 
-// Protected routes: Admin moderation & analytics
-// Note: /stats MUST be defined before /:id to prevent route shadowing
+// Rute Admin Studio (Wajib Auth & Role Admin)
+// Catatan: /stats wajib diletakkan sebelum /:id agar tidak tertimpa parameter dinamis
 router.get('/stats', authMiddleware, adminOnly, collabRequestController.getCollabRequestStats);
 router.get('/', authMiddleware, adminOnly, collabRequestController.getCollabRequests);
 router.get('/:id', authMiddleware, adminOnly, collabRequestController.getCollabRequestById);

@@ -70,11 +70,30 @@ export function CollabRequestModal({ isOpen, onClose, onSuccess }) {
     if (!socialLink.trim()) {
       newErrors.socialLink = 'Link sosial media wajib diisi.';
     } else {
-      // Basic check for URL or handle pattern
-      const urlPattern = /^(https?:\/\/)?([\da-z.-]+)\.([a-z.]{2,6})([/\w .-]*)*\/?$/i;
+      const trimmed = socialLink.trim();
+      const hasUnsupportedScheme =
+        /^[a-z][a-z0-9+.-]*:/i.test(trimmed) && !/^https?:\/\//i.test(trimmed);
       const handlePattern = /^@?[\w.-]{2,}$/;
-      if (!urlPattern.test(socialLink.trim()) && !handlePattern.test(socialLink.trim())) {
-        newErrors.socialLink = 'Format link sosial media tidak valid (contoh: twitter.com/name atau https://...).';
+
+      let isValidUrl = false;
+      if (!/\s/.test(trimmed) && !hasUnsupportedScheme) {
+        try {
+          const withProtocol = /^https?:\/\//i.test(trimmed)
+            ? trimmed
+            : `https://${trimmed}`;
+          const parsed = new URL(withProtocol);
+          const tld = parsed.hostname.split('.').pop() || '';
+          isValidUrl =
+            (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+            /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(parsed.hostname) &&
+            /^[a-z]{2,}$/i.test(tld);
+        } catch {
+          isValidUrl = false;
+        }
+      }
+
+      if (!isValidUrl && !handlePattern.test(trimmed)) {
+        newErrors.socialLink = 'Format link sosial media tidak valid (contoh: youtube.com/@name, tiktok.com/@name, atau https://...).';
       }
     }
 

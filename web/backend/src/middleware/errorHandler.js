@@ -1,39 +1,36 @@
 /**
  * ============================================================================
- * FILE: web/backend/src/middleware/errorHandler.js
+ * Global Error Handler Middleware - src/middleware/errorHandler.js
  * ============================================================================
- * FUNGSI UTAMA:
- * Penanganan terpusat untuk error sistem (Centralized Error Handling).
- * Menangkap seluruh error database (Sequelize ValidationError, UniqueConstraint,
- * ForeignKey), error autentikasi JWT, serta kesalahan runtime tak terduga (500)
- * agar server tidak pernah crash dan selalu mengembalikan respons JSON yang rapi.
- *
- * RELASI ANTAR FILE:
- * - Dipasang di `app.js` sebagai middleware paling akhir setelah seluruh rute didaftarkan.
- * - Menyediakan `notFoundHandler` untuk menangkap rute 404 yang tidak ada.
- * - Menyediakan `asyncHandler` wrapper untuk fungsi async di controller.
- *
- * POIN PENJELASAN UNTUK GURU / PENGUJI:
- * 1. "Middleware ini menjamin prinsip fail-safe. Pengguna tidak akan pernah melihat
- *    layar putih atau error stack trace mentah yang membocorkan struktur server."
- * 2. "Error database Sequelize diterjemahkan ke pesan Bahasa Indonesia yang mudah dipahami."
+ * 
+ * Fungsi File:
+ * 1. Menangkap seluruh error runtime di backend agar server tidak crash tiba-tiba.
+ * 2. Memetakan berbagai jenis error (Sequelize, JWT, Jaringan) ke status HTTP yang tepat.
+ * 3. Menghasilkan format respon JSON yang rapi dan seragam untuk Frontend & Mobile.
+ * 4. Menyediakan handler untuk rute 404 (Not Found).
+ * 5. Menyediakan wrapper `asyncHandler` untuk penanganan async/await bebas try-catch boilerplate.
  * ============================================================================
  */
 
 /**
- * Global Error Handler Middleware
- * Parameter (err, req, res, next) dengan 4 argumen adalah standar middleware error Express
+ * Middleware Penangkal Error Global (Global Error Handler)
+ * Dipasang di baris paling akhir dari pipeline Express di app.js.
+ * 
+ * @param {Error} err - Objek error yang dilempar
+ * @param {Request} req - Objek request Express
+ * @param {Response} res - Objek response Express
+ * @param {NextFunction} next - Fungsi next Express
  */
 const errorHandler = (err, req, res, next) => {
-  // Catat error ke console server untuk kebutuhan investigasi pengembang
-  console.error('❌ Error Terdeteksi:', {
+  // Catat detail error ke console terminal untuk keperluan debugging pengembang
+  console.error('❌ Error:', {
     message: err.message,
     stack: process.env.NODE_ENV === 'development' ? err.stack : undefined,
     path: req.path,
     method: req.method
   });
 
-  // 1. Tangani Error Validasi Sequelize (misal: kolom wajib tidak diisi / format salah)
+  // 1. Error Validasi Sequelize ORM (misal: kolom wajib diisi tapi dikosongkan)
   if (err.name === 'SequelizeValidationError') {
     const errors = err.errors.map(e => ({
       field: e.path,
@@ -43,49 +40,49 @@ const errorHandler = (err, req, res, next) => {
     return res.status(400).json({
       success: false,
       data: null,
-      message: 'Validasi data gagal. Periksa kembali input Anda.',
+      message: 'Validasi gagal.',
       errors
     });
   }
 
-  // 2. Tangani Error Duplikasi Data Unik (misal: email atau judul yang harus unik sudah ada)
+  // 2. Error Duplikasi Data / Unique Constraint (misal: email admin sudah dipakai akun lain)
   if (err.name === 'SequelizeUniqueConstraintError') {
     const field = err.errors[0]?.path || 'field';
     return res.status(409).json({
       success: false,
       data: null,
-      message: `Data pada ${field} sudah terdaftar di sistem.`
+      message: `${field} sudah digunakan.`
     });
   }
 
-  // 3. Tangani Error Relasi Foreign Key (misal: mereferensikan game_id yang tidak ada)
+  // 3. Error Foreign Key Constraint (misal: memasukkan vote untuk ID game yang tidak ada)
   if (err.name === 'SequelizeForeignKeyConstraintError') {
     return res.status(400).json({
       success: false,
       data: null,
-      message: 'Referensi tidak valid. Data relasi terkait tidak ditemukan.'
+      message: 'Referensi tidak valid. Data terkait tidak ditemukan.'
     });
   }
 
-  // 4. Tangani Error Token JWT Rusak / Palsu
+  // 4. Error Token JWT Rusak / Palsu
   if (err.name === 'JsonWebTokenError') {
     return res.status(401).json({
       success: false,
       data: null,
-      message: 'Token otentikasi tidak valid.'
+      message: 'Token tidak valid.'
     });
   }
 
-  // 5. Tangani Error Token JWT Kedaluwarsa
+  // 5. Error Token JWT Kadaluwarsa
   if (err.name === 'TokenExpiredError') {
     return res.status(401).json({
       success: false,
       data: null,
-      message: 'Sesi Anda telah berakhir. Silakan login kembali.'
+      message: 'Token sudah kedaluwarsa.'
     });
   }
 
-  // 6. Default Fallback Error (Status 500 Internal Server Error)
+  // 6. Error Umum Lainnya (Default fallback: 500 Internal Server Error)
   const statusCode = err.statusCode || 500;
   const message = err.message || 'Terjadi kesalahan internal server.';
 
@@ -97,20 +94,23 @@ const errorHandler = (err, req, res, next) => {
 };
 
 /**
- * Not Found Handler
- * Menangani URL yang tidak terdaftar di sistem
+ * Handler Khusus Rute Tidak Ditemukan (404 Not Found)
+ * Menangkap seluruh request HTTP yang jalurnya tidak terdaftar di routes backend.
  */
 const notFoundHandler = (req, res) => {
   res.status(404).json({
     success: false,
     data: null,
-    message: `Endpoint ${req.originalUrl} tidak ditemukan pada server X-VOCA.`
+    message: `Route ${req.originalUrl} tidak ditemukan.`
   });
 };
 
 /**
- * Async Handler Wrapper
- * Membungkus fungsi asynchronous agar error otomatis diteruskan ke errorHandler via next(err)
+ * Helper Async Handler Wrapper
+ * Membungkus fungsi asynchronous controller agar jika terjadi error,
+ * error tersebut otomatis diteruskan ke `next(err)` tanpa perlu blok try-catch manual.
+ * 
+ * @param {Function} fn - Fungsi async route handler
  */
 const asyncHandler = (fn) => (req, res, next) => {
   Promise.resolve(fn(req, res, next)).catch(next);

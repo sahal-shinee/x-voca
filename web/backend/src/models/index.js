@@ -1,18 +1,21 @@
 /**
  * ============================================================================
- * FILE: web/backend/src/models/index.js
+ * Central Database Models & Associations - src/models/index.js
  * ============================================================================
- * FUNGSI UTAMA:
- * Pusat orkestrasi dan pendefinisian asosiasi relasional (Associations) seluruh Model Sequelize.
- * Mengatur relasi antar entitas:
- * - Game.hasMany(Vote) & Vote.belongsTo(Game) -> Integritas data voting komunitas.
- * - User.hasMany(Schedule) & Schedule.belongsTo(User) -> Pemilik agenda siaran.
- * - User.hasMany(ContentGuide) & ContentGuide.belongsTo(User) -> Pemilik arsip VOD.
- * Menyediakan fungsi `testConnection()` dan `syncDatabase()`.
+ * 
+ * Fungsi File:
+ * 1. Mengimpor dan mengonsolidasikan semua model tabel Sequelize.
+ * 2. Mendefinisikan relasi antar tabel (Associations):
+ *    - User (1) <---> (N) Schedule
+ *    - User (1) <---> (N) ContentGuide
+ *    - User (1) <---> (N) Todo
+ *    - Game (1) <---> (N) Vote
+ *    - User (1) <---> (N) CollabRequest (sebagai reviewer)
+ * 3. Menyediakan fungsi `syncDatabase()` untuk sinkronisasi skema & patch kolom MySQL.
+ * 4. Menyediakan fungsi `testConnection()` untuk uji coba konektivitas database.
  * ============================================================================
  */
 
-// Import all models
 const { sequelize } = require('../config/database');
 const User = require('./User');
 const Schedule = require('./Schedule');
@@ -23,88 +26,94 @@ const Todo = require('./Todo');
 const AuditLog = require('./AuditLog');
 const CollabRequest = require('./CollabRequest');
 
-// Define Associations
+// ============================================================
+// RELASI ANTAR TABEL (ASSOCIATIONS)
+// ============================================================
 
-// User - Schedule (One-to-Many)
+// 1. Relasi User -> Schedule (Satu admin dapat membuat banyak jadwal live)
 User.hasMany(Schedule, {
   foreignKey: 'user_id',
-  as: 'schedules',
-  onDelete: 'CASCADE'
+  as: 'schedules'
 });
 Schedule.belongsTo(User, {
   foreignKey: 'user_id',
   as: 'user'
 });
 
-// User - ContentGuide (One-to-Many)
+// 2. Relasi User -> ContentGuide (Satu admin dapat membuat banyak panduan konten)
 User.hasMany(ContentGuide, {
   foreignKey: 'user_id',
-  as: 'contentGuides',
-  onDelete: 'SET NULL'
+  as: 'contentGuides'
 });
 ContentGuide.belongsTo(User, {
   foreignKey: 'user_id',
   as: 'user'
 });
 
-// User - Todo (One-to-Many)
+// 3. Relasi User -> Todo (Satu admin memiliki banyak catatan to-do)
 User.hasMany(Todo, {
   foreignKey: 'user_id',
-  as: 'todos',
-  onDelete: 'CASCADE'
+  as: 'todos'
 });
 Todo.belongsTo(User, {
   foreignKey: 'user_id',
   as: 'user'
 });
 
-// Game - Vote (One-to-Many)
+// 4. Relasi Game -> Vote (Satu game dapat memiliki banyak suara voting penonton)
 Game.hasMany(Vote, {
   foreignKey: 'game_id',
-  as: 'votes',
-  onDelete: 'CASCADE'
+  as: 'votes'
 });
 Vote.belongsTo(Game, {
   foreignKey: 'game_id',
   as: 'game'
 });
 
-// User - CollabRequest (One-to-Many as reviewer)
+// 5. Relasi User -> CollabRequest (Satu admin dapat meninjau/me-review banyak request kolaborasi)
 User.hasMany(CollabRequest, {
   foreignKey: 'reviewed_by',
-  as: 'reviewedCollabs',
-  onDelete: 'SET NULL'
+  as: 'reviewedCollabs'
 });
 CollabRequest.belongsTo(User, {
   foreignKey: 'reviewed_by',
   as: 'reviewer'
 });
 
-// Sync database function
+// ============================================================
+// SINKRONISASI & TESTING DATABASE
+// ============================================================
+
+/**
+ * Melakukan sinkronisasi struktur model ke database SQL.
+ * Memastikan kolom-kolom teks panjang (MEDIUMTEXT) dan ENUM mendukung data terkini.
+ * 
+ * @param {Object} options - Opsi sinkronisasi Sequelize (misal: { alter: false })
+ */
 const syncDatabase = async (options = {}) => {
   try {
     await sequelize.sync(options);
     console.log('✅ Database synchronized successfully.');
 
-    // Ensure games.cover_url supports long URLs and base64 data URIs
+    // Patch: Memastikan cover_url pada tabel games bertipe MEDIUMTEXT agar muat Base64
     try {
       await sequelize.query('ALTER TABLE games MODIFY COLUMN cover_url MEDIUMTEXT;');
     } catch (colErr) {
-      // Column might already be modified or non-fatal
+      // Abaikan jika sudah sesuai atau non-fatal
     }
 
-    // Ensure collab_requests.status supports scheduled status
+    // Patch: Memastikan kolom status pada collab_requests mendukung ENUM 'scheduled'
     try {
       await sequelize.query("ALTER TABLE collab_requests MODIFY COLUMN status ENUM('pending', 'approved', 'rejected', 'expired', 'scheduled') DEFAULT 'pending';");
     } catch (colErr) {
-      // Column might already be modified or non-fatal
+      // Abaikan jika sudah sesuai atau non-fatal
     }
 
-    // Ensure content_guides.thumbnail_url supports long URLs and base64 data URIs
+    // Patch: Memastikan thumbnail_url pada content_guides bertipe MEDIUMTEXT
     try {
       await sequelize.query('ALTER TABLE content_guides MODIFY COLUMN thumbnail_url MEDIUMTEXT;');
     } catch (colErr) {
-      // Column might already be modified or non-fatal
+      // Abaikan jika sudah sesuai atau non-fatal
     }
   } catch (error) {
     console.error('❌ Database synchronization error:', error.message);
@@ -112,7 +121,9 @@ const syncDatabase = async (options = {}) => {
   }
 };
 
-// Test database connection
+/**
+ * Menguji koneksi autentikasi ke database
+ */
 const testConnection = async () => {
   try {
     await sequelize.authenticate();

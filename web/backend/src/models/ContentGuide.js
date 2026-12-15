@@ -1,11 +1,13 @@
 /**
  * ============================================================================
- * FILE: web/backend/src/models/ContentGuide.js
+ * ContentGuide Model (Panduan Konten & Lore) - src/models/ContentGuide.js
  * ============================================================================
- * FUNGSI UTAMA:
- * Definisi skema tabel `content_guides` (Katalog Arsip Rekaman Video VOD).
- * Menyimpan ID video YouTube (`youtube_id`), judul, thumbnail URL, kategori tag,
- * durasi, serta flag spotlight utama (`is_featured`).
+ * 
+ * Fungsi File:
+ * 1. Mendefinisikan tabel 'content_guides' untuk panduan video / playlist penonton.
+ * 2. Menyimpan judul konten, kategori game/tag, URL YouTube, dan URL thumbnail.
+ * 3. Menyimpan jumlah video (video_count), total durasi, dan tipe ('video' atau 'playlist').
+ * 4. Mengatur fitur sorotan (is_featured), visibilitas publik (is_visible), dan urutan sorting (sort_order).
  * ============================================================================
  */
 

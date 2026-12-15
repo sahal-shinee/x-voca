@@ -1,9 +1,23 @@
 /**
  * ============================================================================
- * FILE: web/backend/src/routes/index.js
+ * Central Router Hub - src/routes/index.js
  * ============================================================================
- * FUNGSI UTAMA:
- * Indeks sentral penggabungan seluruh router modular backend X-VOCA.
+ * 
+ * Fungsi File:
+ * 1. Mengumpulkan seluruh sub-rute API ke dalam satu Express Router.
+ * 2. Memetakan path prefix untuk masing-masing modul:
+ *    - /auth              -> auth.routes
+ *    - /admin             -> admin.routes
+ *    - /schedules         -> schedule.routes
+ *    - /games             -> game.routes
+ *    - /votes             -> vote.routes
+ *    - /content           -> content.routes
+ *    - /dashboard         -> dashboard.routes
+ *    - /audit-logs        -> auditLog.routes
+ *    - /collab-requests   -> collabRequest.routes
+ *    - /todos             -> todo.routes
+ *    - /youtube           -> youtube.routes
+ *    - /notifications     -> notification.routes
  * ============================================================================
  */
 
@@ -23,7 +37,7 @@ const todoRoutes = require('./todo.routes');
 const youtubeRoutes = require('./youtube.routes');
 const notificationRoutes = require('./notification.routes');
 
-// Mount routes
+// Pasang rute-rute utama ke prefix masing-masing
 router.use('/auth', authRoutes);
 router.use('/admin', adminRoutes);
 router.use('/schedules', scheduleRoutes);
@@ -52,4 +66,3 @@ module.exports = {
   youtubeRoutes,
   notificationRoutes
 };
-

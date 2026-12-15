@@ -1,73 +1,80 @@
 /**
  * ============================================================================
- * FILE: web/backend/src/controllers/schedule.controller.js
+ * Schedule Controller (Manajemen Jadwal Live Stream) - src/controllers/schedule.controller.js
  * ============================================================================
- * FUNGSI UTAMA:
- * Pengendali agenda siaran streaming mingguan Xion Regalia.
- * Mengatur:
- * 1. Pengambilan jadwal siaran dengan filter status ('upcoming', 'live', 'done').
- * 2. Ekstraksi otomatis thumbnail YouTube dari tautan streaming.
- * 3. Konversi zona waktu UTC ke Waktu Indonesia Barat (WIB / UTC+7).
- * 4. Pembuatan jadwal baru, pembaruan status live, dan penghapusan jadwal.
- * 5. Fitur 'Archive Schedule': menyalin jadwal yang selesai langsung ke Content Guide.
- * 6. Lazy cron throttle untuk sinkronisasi otomatis jadwal live di lingkungan serverless.
- *
- * RELASI ANTAR FILE:
- * - Mengimpor model `Schedule`, `User`, `Game`, `AuditLog` dari `../models`.
- * - Mengimpor helper Firebase dari `../utils/firebase.helper` untuk broadcast status.
- * - Mengimpor `updateScheduleStatuses` dari `../utils/scheduleCron`.
- * - Dipanggil oleh `src/routes/schedule.routes.js`.
- *
- * POIN PENJELASAN UNTUK GURU / PENGUJI:
- * - "Jadwal disimpan dalam format UTC standar di database, lalu dikonversi ke WIB
- *   sehingga akurat diakses dari wilayah mana pun."
- * - "Saat siaran dimulai, sistem secara otomatis memperbarui banner siaran di Firebase RTDB."
+ * 
+ * Fungsi File:
+ * 1. Mengambil daftar jadwal live streaming dengan filter status & paginasi (`getSchedules`).
+ * 2. Mengambil jadwal terdekat berikutnya untuk countdown banner (`getNextSchedule`).
+ * 3. Mengambil detail satu jadwal berdasarkan ID (`getScheduleById`).
+ * 4. Membuat jadwal siaran baru dan push notifikasi ke penonton (`createSchedule`).
+ * 5. Mengedit data jadwal yang sudah ada (`updateSchedule`).
+ * 6. Menghapus jadwal dan membersihkan cache Firebase (`deleteSchedule`).
+ * 7. Mengakhiri sesi live stream secara manual (`endStream`).
  * ============================================================================
  */
 
-const { Schedule, User, Game, AuditLog } = require('../models');
+const { Schedule, User, Game, AuditLog, CollabRequest } = require('../models');
 const { updateNextSchedule, clearNextSchedule, updateBroadcastingStatus, sendTopicNotification } = require('../utils/firebase.helper');
 const { updateScheduleStatuses } = require('../utils/scheduleCron');
 const { Op } = require('sequelize');
 
 /**
- * Ekstrak video ID dari URL YouTube dan kembalikan URL thumbnail mqdefault.
- * Mendukung berbagai format link: youtube.com/watch?v=ID, youtube.com/live/ID, youtu.be/ID, youtube.com/embed/ID
+ * Helper: Sinkronisasi otomatis status CollabRequest menjadi 'scheduled'
+ * ketika kreator membuat/memperbarui jadwal siaran yang mencantumkan tamu kolaborasi.
  */
-const deriveYouTubeThumbnail = (youtubeUrl) => {
-  // Jika URL tidak disediakan, kembalikan null
-  if (!youtubeUrl) return null;
+const syncCollabRequestToScheduled = async ({ collabRequestId, collabGuest, reviewerId }) => {
   try {
-    // Pola regex untuk mencocokkan berbagai variasi URL YouTube yang sering diinput pengguna
-    const patterns = [
-      /youtu\.be\/([^?&#]+)/,
-      /youtube\.com\/live\/([^?&#]+)/,
-      /youtube\.com\/embed\/([^?&#]+)/,
-      /[?&]v=([^&#]+)/,
-    ];
-    for (const pattern of patterns) {
-      const match = youtubeUrl.match(pattern);
-      // Jika ID video (11 karakter) ditemukan, buat URL thumbnail statis beresolusi sedang (mqdefault)
-      if (match && match[1]) {
-        return `https://img.youtube.com/vi/${match[1]}/mqdefault.jpg`;
+    const normalizeName = (val) =>
+      String(val || '')
+        .trim()
+        .replace(/^@+/, '')
+        .toLowerCase();
+
+    const updatePayload = {
+      status: 'scheduled',
+      reviewed_by: reviewerId || null,
+      reviewed_at: new Date()
+    };
+
+    // 1. Jika collab_request_id dikirim eksplisit, langsung tandai sebagai 'scheduled'
+    if (collabRequestId) {
+      const target = await CollabRequest.findByPk(collabRequestId);
+      if (target && ['pending', 'approved'].includes(target.status)) {
+        await target.update(updatePayload);
+        return;
       }
     }
-  } catch {
-    // Abaikan jika terjadi parsing error pada URL yang cacat
+
+    // 2. Jika tidak ada ID, cocokkan berdasarkan nama tamu kolaborasi (abaikan '@' dan huruf besar/kecil)
+    const cleanGuest = normalizeName(collabGuest);
+    if (!cleanGuest) return;
+
+    const candidates = await CollabRequest.findAll({
+      where: {
+        status: { [Op.in]: ['pending', 'approved'] }
+      }
+    });
+
+    const matched = candidates.filter(
+      (reqItem) => normalizeName(reqItem.requested_streamer_name) === cleanGuest
+    );
+
+    for (const item of matched) {
+      await item.update(updatePayload);
+    }
+  } catch (syncErr) {
+    console.warn('[Schedule->CollabSync] Failed to auto-mark collab request as scheduled:', syncErr.message);
   }
-  return null;
 };
 
-// Lazy Cron Throttle (berjalan maksimal sekali setiap 30 detik pada request serverless)
-// Penting di lingkungan hosting seperti Vercel di mana tidak ada background process daemon yang standby terus-menerus
+// Lazy Cron Throttle (runs at most once every 30 seconds on serverless requests)
 let lastLazyCronRun = 0;
 const runLazyCronCheck = async () => {
   const now = Date.now();
-  // Hanya jalankan sync jika selisih waktu dari pemanggilan terakhir sudah lebih dari 30 detik (30000 ms)
   if (now - lastLazyCronRun > 30000) {
     lastLazyCronRun = now;
     try {
-      // Periksa dan perbarui status jadwal yang sudah melewati jam tayang (upcoming -> live -> done)
       await updateScheduleStatuses();
     } catch (err) {
       console.error('[LazyCron] Auto-sync error:', err.message);
@@ -76,28 +83,25 @@ const runLazyCronCheck = async () => {
 };
 
 /**
- * Konversi tanggal UTC standar database ke Waktu Indonesia Barat (WIB / UTC+7)
+ * Convert UTC date to WIB (UTC+7)
  */
 const toWIB = (date) => {
   if (!date) return null;
-  // Format tanggal sesuai zona waktu Jakarta (WIB) dengan locale Indonesia
   return new Date(date).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' });
 };
 
 /**
- * Tambahkan properti scheduled_at_wib ke objek jadwal tunggal untuk kemudahan konsumsi frontend
+ * Add scheduled_at_wib to schedule object
  */
 const addWIBField = (schedule) => {
   if (!schedule) return null;
-  // Konversi model instance Sequelize ke plain JSON object agar aman dimanipulasi
   const data = schedule.toJSON ? schedule.toJSON() : { ...schedule };
-  // Tambahkan field kalkulasi WIB
   data.scheduled_at_wib = toWIB(data.scheduled_at);
   return data;
 };
 
 /**
- * Tambahkan properti scheduled_at_wib ke seluruh elemen array jadwal
+ * Add scheduled_at_wib to array of schedules
  */
 const addWIBFieldToArray = (schedules) => {
   return schedules.map(addWIBField);
@@ -110,41 +114,35 @@ const addWIBFieldToArray = (schedules) => {
  */
 const getSchedules = async (req, res) => {
   try {
-    // Sinkronisasi status jadwal secara otomatis sebelum query dijalankan (Lazy Cron)
+    // Lazy sync schedule statuses in serverless environment
     await runLazyCronCheck();
 
-    // Ambil parameter paginasi dan filter dari query string
     const { status, limit = 10, page = 1 } = req.query;
     const pageNum = parseInt(page);
     const limitNum = parseInt(limit);
-    // Hitung offset database: (page - 1) * limit
     const offset = (pageNum - 1) * limitNum;
 
-    // Filter status jika diminta oleh client
     const where = {};
     if (status) {
       if (status === 'archived' || status === 'done') {
-        // Gabungkan status selesai dan arsip
         where.status = { [Op.in]: ['done', 'archived'] };
       } else {
         where.status = status;
       }
     }
 
-    // Eksekusi query dengan paginasi dan join ke tabel User (pembuat jadwal)
     const { count, rows: schedules } = await Schedule.findAndCountAll({
       where,
       include: [{
         model: User,
         as: 'user',
-        attributes: ['id', 'name', 'avatar_url'] // Batasi field user demi keamanan & performa
+        attributes: ['id', 'name', 'avatar_url']
       }],
-      order: [['scheduled_at', 'ASC']], // Jadwal terdekat diletakkan di urutan teratas
+      order: [['scheduled_at', 'ASC']],
       limit: limitNum,
       offset: offset
     });
 
-    // Kembalikan data yang telah dilengkapi informasi jam WIB beserta metadata paginasi
     return res.status(200).json({
       success: true,
       data: {
@@ -153,7 +151,7 @@ const getSchedules = async (req, res) => {
           total: count,
           page: pageNum,
           limit: limitNum,
-          totalPages: Math.ceil(count / limitNum) // Hitung total halaman pembulatan ke atas
+          totalPages: Math.ceil(count / limitNum)
         }
       },
       message: 'Daftar jadwal berhasil diambil.'
@@ -169,38 +167,38 @@ const getSchedules = async (req, res) => {
 };
 
 /**
- * Get next schedule - memprioritaskan jadwal yang berstatus LIVE dibanding upcoming
+ * Get next schedule - prioritizes LIVE streams over upcoming
  * GET /api/schedules/next
- * Mengembalikan jadwal siaran langsung jika ada, atau jadwal yang akan datang terdekat
+ * Returns live stream if exists, otherwise upcoming schedule
  */
 const getNextSchedule = async (req, res) => {
   try {
-    // Sinkronisasi status jadwal secara otomatis sebelum mengambil jadwal berikutnya
+    // Lazy sync schedule statuses before querying next schedule
     await runLazyCronCheck();
 
     const now = new Date();
     console.log('[getNextSchedule] Request received at:', now.toISOString());
 
-    // Prioritas 1: Periksa apakah ada jadwal yang sedang berstatus 'live' saat ini
+    // Priority 1: Check for LIVE streams first
     let schedule = await Schedule.findOne({
       where: {
-        status: 'live' // Siaran yang sedang live diprioritaskan tampil di hero banner
+        status: 'live'
       },
       include: [{
         model: User,
         as: 'user',
         attributes: ['id', 'name', 'avatar_url']
       }],
-      order: [['scheduled_at', 'DESC']] // Ambil live stream terbaru jika ada beberapa
+      order: [['scheduled_at', 'DESC']] // Most recent live stream first
     });
 
-    // Prioritas 2: Jika tidak ada siaran yang sedang live, cari jadwal 'upcoming' paling dekat
+    // Priority 2: If no live, get next upcoming schedule
     if (!schedule) {
       schedule = await Schedule.findOne({
         where: {
           status: 'upcoming',
           scheduled_at: {
-            [Op.gt]: now // Waktu siaran harus lebih besar dari waktu saat ini
+            [Op.gt]: now
           }
         },
         include: [{
@@ -208,7 +206,7 @@ const getNextSchedule = async (req, res) => {
           as: 'user',
           attributes: ['id', 'name', 'avatar_url']
         }],
-        order: [['scheduled_at', 'ASC']] // Urutkan tanggal terdekat (paling awal tayang)
+        order: [['scheduled_at', 'ASC']]
       });
     }
 
@@ -220,12 +218,7 @@ const getNextSchedule = async (req, res) => {
       countdown_enabled: schedule.countdown_enabled
     } : 'No schedule found');
 
-    // Format tanggal jadwal ke WIB sebelum dikirim ke response
     const responseData = schedule ? addWIBField(schedule) : null;
-    if (!schedule) {
-      // Jika di MySQL tidak ada live maupun upcoming stream, pastikan Firebase juga bersih dari data usang
-      clearNextSchedule().catch(() => {});
-    }
     console.log('[getNextSchedule] Response data:', responseData ? {
       id: responseData.id,
       title: responseData.title,
@@ -305,10 +298,11 @@ const createSchedule = async (req, res) => {
       countdown_enabled,
       status,
       collab_guest,
-      collab_social
+      collab_social,
+      collab_request_id
     } = req.body;
 
-    // Validasi field wajib diisi: Judul agenda dan tanggal/jam tayang
+    // Validate required fields
     if (!title || !scheduled_at) {
       return res.status(400).json({
         success: false,
@@ -317,16 +311,14 @@ const createSchedule = async (req, res) => {
       });
     }
 
-    // Buat record jadwal baru di database MySQL melalui Sequelize ORM
     const schedule = await Schedule.create({
-      user_id: req.userId, // ID admin/kreator yang terotentikasi dari JWT middleware
+      user_id: req.userId,
       title,
       game_category,
-      scheduled_at: new Date(scheduled_at), // Parsing tanggal ke objek Date UTC
+      scheduled_at: new Date(scheduled_at),
       description,
       youtube_url,
-      // Jika thumbnail_url tidak diberikan pengguna, ekstrak otomatis dari tautan YouTube
-      thumbnail_url: thumbnail_url || deriveYouTubeThumbnail(youtube_url),
+      thumbnail_url,
       stream_platform,
       countdown_enabled,
       status,
@@ -334,21 +326,29 @@ const createSchedule = async (req, res) => {
       collab_social: collab_social || null
     });
 
-    // Catat riwayat penambahan jadwal ke tabel AuditLog untuk transparansi keamanan sistem
+    // Sinkronkan status usulan kolaborasi menjadi 'scheduled' jika ada bintang tamu kolaborasi
+    if (collab_request_id || (collab_guest && collab_guest.trim())) {
+      await syncCollabRequestToScheduled({
+        collabRequestId: collab_request_id,
+        collabGuest: collab_guest,
+        reviewerId: req.userId
+      });
+    }
+
+    // Create audit log
     await AuditLog.create({
       action_type: 'schedule_updated',
       detail: 'Jadwal baru ditambahkan',
       sub_detail: title
     });
 
-    // Periksa apakah jadwal baru ini merupakan agenda siaran berikutnya yang paling dekat
-    // Jika ya, sinkronkan langsung node Firebase RTDB agar penonton langsung melihatnya secara realtime
+    // Update Firebase if this is the next upcoming schedule
     const nextScheduleData = await getNextScheduleData();
     if (nextScheduleData && nextScheduleData.id === schedule.id) {
       await updateNextSchedule(schedule);
     }
 
-    // Kirim notifikasi push FCM ke topik 'stream_alerts' untuk memberitahu seluruh penonton yang subscribe
+    // Send FCM notification to stream_alerts for newly created schedule
     try {
       const wibTime = toWIB(schedule.scheduled_at);
       await sendTopicNotification('stream_alerts', {
@@ -361,7 +361,6 @@ const createSchedule = async (req, res) => {
         }
       });
     } catch (fcmErr) {
-      // Gunakan catch terpisah agar kegagalan notifikasi Firebase tidak membatalkan pembuatan jadwal di MySQL
       console.warn('FCM new schedule notification skipped:', fcmErr.message);
     }
 
@@ -419,14 +418,16 @@ const updateSchedule = async (req, res) => {
       }
     });
 
-    // Auto-derive thumbnail dari youtube_url jika thumbnail_url masih kosong
-    const finalYoutubeUrl = schedule.youtube_url;
-    if (!schedule.thumbnail_url && finalYoutubeUrl) {
-      const derived = deriveYouTubeThumbnail(finalYoutubeUrl);
-      if (derived) schedule.thumbnail_url = derived;
-    }
-
     await schedule.save();
+
+    // Sinkronkan status usulan kolaborasi menjadi 'scheduled' jika bintang tamu kolaborasi diisi/diperbarui
+    if (updates.collab_request_id || (schedule.collab_guest && schedule.collab_guest.trim())) {
+      await syncCollabRequestToScheduled({
+        collabRequestId: updates.collab_request_id,
+        collabGuest: schedule.collab_guest,
+        reviewerId: req.userId
+      });
+    }
 
     // Send FCM notification if status transitioned to 'live'
     if (previousStatus !== 'live' && schedule.status === 'live') {
@@ -452,12 +453,10 @@ const updateSchedule = async (req, res) => {
       sub_detail: schedule.title
     });
 
-    // Perbarui Firebase dengan jadwal aktif/mendatang berikutnya (atau bersihkan jika tidak ada jadwal aktif)
+    // Update Firebase if this schedule is the next one
     const nextScheduleData = await getNextScheduleData();
-    if (nextScheduleData) {
-      await updateNextSchedule(nextScheduleData);
-    } else {
-      await clearNextSchedule();
+    if (nextScheduleData && nextScheduleData.id === schedule.id) {
+      await updateNextSchedule(schedule);
     }
 
     return res.status(200).json({
@@ -544,7 +543,6 @@ const endStream = async (req, res) => {
       });
     }
 
-    // Validasi pencegahan: Jangan izinkan mengakhiri jadwal yang sudah selesai
     if (schedule.status === 'done' || schedule.status === 'archived') {
       return res.status(400).json({
         success: false,
@@ -553,7 +551,6 @@ const endStream = async (req, res) => {
       });
     }
 
-    // Validasi pencegahan: Jangan izinkan mengakhiri jadwal yang belum dimulai
     if (schedule.status === 'upcoming') {
       return res.status(400).json({
         success: false,
@@ -562,13 +559,12 @@ const endStream = async (req, res) => {
       });
     }
 
-    // Tandai jadwal sebagai diakhiri secara manual oleh kreator/admin
+    // Set manually_ended flag
     schedule.manually_ended = true;
     schedule.status = 'done';
     await schedule.save();
 
-    // Cascading Status Update: Ubah status game terkait dari 'playing' menjadi 'done'
-    // Memastikan siklus game (requested -> accepted -> playing -> done) tuntas
+    // Also update game status to 'done'
     const game = await Game.findOne({
       where: {
         title: schedule.game_category,
@@ -582,14 +578,14 @@ const endStream = async (req, res) => {
       console.log(`✅ Game "${game.title}" manually ended to DONE`);
     }
 
-    // Catat log audit aktivitas penghentian siaran manual
+    // Create audit log
     await AuditLog.create({
       action_type: 'schedule_updated',
       detail: 'Siaran diakhiri manual',
       sub_detail: schedule.title
     });
 
-    // Perbarui Firebase RTDB dengan jadwal aktif/mendatang berikutnya (atau hapus jika tidak ada lagi)
+    // Update Firebase with the next active/upcoming schedule (or clear if none)
     const nextScheduleData = await getNextScheduleData();
     if (nextScheduleData) {
       await updateNextSchedule(nextScheduleData);
@@ -597,7 +593,7 @@ const endStream = async (req, res) => {
       await clearNextSchedule();
     }
 
-    // Reset status live kreator di Firebase RTDB menjadi false agar banner live di frontend mati
+    // Update Firebase broadcasting status to false
     await updateBroadcastingStatus(false);
 
     return res.status(200).json({

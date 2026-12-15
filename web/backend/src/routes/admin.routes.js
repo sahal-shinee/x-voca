@@ -1,10 +1,14 @@
 /**
  * ============================================================================
- * FILE: web/backend/src/routes/admin.routes.js
+ * Admin Studio Protected Routes - src/routes/admin.routes.js
  * ============================================================================
- * FUNGSI UTAMA:
- * Rute payung khusus Studio Admin. Seluruh endpoint di dalam berkas ini dilindungi oleh
- * `authMiddleware` dan `adminOnly` sehingga hanya admin sah ber-token JWT yang dapat mengakses.
+ * 
+ * Fungsi File:
+ * 1. Mengelompokkan seluruh endpoint khusus Administrator & Superadmin (/api/admin/*).
+ * 2. Seluruh rute dilindungi oleh `authMiddleware` (wajib login & token valid).
+ * 3. Seluruh aksi perubahan data dilindungi oleh guard `adminOnly`.
+ * 4. Meliputi manajemen jadwal, game, moderasi permohonan collab, konten, reset periode vote,
+ *    YouTube info fetcher, audit logs, serta pengaturan profil dan password.
  * ============================================================================
  */
 
@@ -22,47 +26,47 @@ const collabRequestController = require('../controllers/collabRequest.controller
 
 const { authMiddleware, adminOnly } = require('../middleware/auth.middleware');
 
-// Apply auth middleware to all admin routes
+// Seluruh rute di bawah ini wajib terotentikasi (JWT)
 router.use(authMiddleware);
 
 // ============================================================
 // ADMIN ROUTES
 // ============================================================
 
-// --- Schedule Management (Protected) ---
+// --- Manajemen Jadwal Siaran (Protected) ---
 router.post('/schedules', adminOnly, scheduleController.createSchedule);
 router.patch('/schedules/:id', adminOnly, scheduleController.updateSchedule);
 router.delete('/schedules/:id', adminOnly, scheduleController.deleteSchedule);
 router.post('/schedules/:id/end-stream', adminOnly, scheduleController.endStream);
 
-// --- Game Management (Protected) ---
+// --- Manajemen Game & Moderasi (Protected) ---
 router.post('/games', adminOnly, gameController.createGame);
 router.patch('/games/:id/status', adminOnly, gameController.updateGameStatus);
 router.delete('/games/:id', adminOnly, gameController.deleteGame);
 
-// --- Vote Management (Protected) ---
+// --- Manajemen Voting Komunitas (Protected) ---
 router.post('/votes/reset-period', adminOnly, voteController.resetPeriod);
 
-// --- Content Management (Protected) ---
+// --- Manajemen Panduan Konten (Protected) ---
 router.post('/content', adminOnly, contentController.createContent);
 router.patch('/content/:id', adminOnly, contentController.updateContent);
 router.delete('/content/:id', adminOnly, contentController.deleteContent);
 
-// --- Collab Request Moderation (Protected) ---
+// --- Moderasi Permohonan Kolaborasi (Protected) ---
 router.get('/collab-requests/stats', adminOnly, collabRequestController.getCollabRequestStats);
 router.get('/collab-requests', adminOnly, collabRequestController.getCollabRequests);
 router.get('/collab-requests/:id', adminOnly, collabRequestController.getCollabRequestById);
 router.patch('/collab-requests/:id/review', adminOnly, collabRequestController.reviewCollabRequest);
 router.delete('/collab-requests/:id', adminOnly, collabRequestController.deleteCollabRequest);
 
-// --- YouTube (Protected) ---
+// --- Integrasi YouTube (Protected) ---
 router.post('/youtube/fetch', adminOnly, youtubeController.fetchYouTubeInfo);
 
-// --- Dashboard (Protected) ---
+// --- Statistik Dashboard & Audit Logs (Protected) ---
 router.get('/dashboard/stats', adminOnly, dashboardController.getDashboardStats);
 router.get('/audit-logs', adminOnly, dashboardController.getAuditLogs);
 
-// --- Profile Management (Protected) ---
+// --- Pengaturan Akun & Profil Kreator (Protected) ---
 router.patch('/auth/profile', adminOnly, authController.updateProfile);
 router.patch('/auth/password', adminOnly, authController.changePassword);
 router.patch('/auth/broadcasting', adminOnly, authController.toggleBroadcasting);

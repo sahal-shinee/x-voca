@@ -1,9 +1,16 @@
 /**
  * ============================================================================
- * FILE: web/backend/src/routes/notification.routes.js
+ * Notification Routes (Rute Notifikasi & FCM) - src/routes/notification.routes.js
  * ============================================================================
- * FUNGSI UTAMA:
- * Rute manajemen langganan notifikasi push FCM ke topik tertentu ('stream_alerts', 'creator_alerts').
+ * 
+ * Fungsi File:
+ * 1. GET /: Mengambil daftar notifikasi studio terkini (kombinasi Firebase RTDB & AuditLog).
+ * 2. PATCH /read-all: Menandai seluruh notifikasi telah dibaca.
+ * 3. PATCH /:id/read: Menandai satu notifikasi tertentu telah dibaca.
+ * 4. DELETE /: Menghapus / membersihkan seluruh notifikasi.
+ * 5. DELETE /:id: Menghapus satu notifikasi tertentu.
+ * 6. POST /subscribe: Mendaftarkan FCM Device Token client ke topik 'stream_alerts' (Publik).
+ * 7. POST /unsubscribe: Membatalkan langganan FCM Device Token dari topik (Publik).
  * ============================================================================
  */
 
@@ -22,14 +29,14 @@ const { AuditLog } = require('../models');
 
 /**
  * GET /api/notifications
- * Get latest notifications (combines Firebase RTDB with fallback to recent audit logs)
+ * Mengambil daftar notifikasi terkini (Firebase RTDB dengan fallback ke AuditLog)
  */
 router.get('/', async (req, res) => {
   try {
     const userId = req.query.userId || 'default';
     let list = await getNotificationsFromDb(userId);
 
-    // Exclude viewer-only LIVE broadcast alerts from the creator/host notification bell
+    // Filter agar alert live broadcast viewer tidak memenuhi lonceng notifikasi admin host
     if (Array.isArray(list)) {
       list = list.filter((n) => {
         const typeUpper = String(n?.type || '').toUpperCase();
@@ -38,7 +45,7 @@ router.get('/', async (req, res) => {
       });
     }
 
-    // Fallback: If RTDB is empty, populate from recent AuditLogs
+    // Fallback: Jika RTDB kosong, gunakan 10 rekaman AuditLog terbaru
     if (!list || list.length === 0) {
       const recentLogs = await AuditLog.findAll({
         limit: 10,
@@ -89,7 +96,7 @@ router.get('/', async (req, res) => {
 
 /**
  * PATCH /api/notifications/read-all
- * Mark all notifications as read
+ * Menandai semua notifikasi telah dibaca
  */
 router.patch('/read-all', async (req, res) => {
   try {
@@ -109,7 +116,7 @@ router.patch('/read-all', async (req, res) => {
 
 /**
  * PATCH /api/notifications/:id/read
- * Mark single notification as read
+ * Menandai satu notifikasi spesifik telah dibaca
  */
 router.patch('/:id/read', async (req, res) => {
   try {
@@ -130,7 +137,7 @@ router.patch('/:id/read', async (req, res) => {
 
 /**
  * DELETE /api/notifications
- * Clear all notifications
+ * Menghapus seluruh notifikasi tersimpan
  */
 router.delete('/', async (req, res) => {
   try {
@@ -150,7 +157,7 @@ router.delete('/', async (req, res) => {
 
 /**
  * DELETE /api/notifications/:id
- * Delete single notification
+ * Menghapus satu notifikasi berdasarkan ID
  */
 router.delete('/:id', async (req, res) => {
   try {
@@ -171,7 +178,7 @@ router.delete('/:id', async (req, res) => {
 
 /**
  * POST /api/notifications/subscribe
- * Public endpoint to subscribe a web/mobile FCM token to 'stream_alerts'
+ * Mendaftarkan FCM token browser/mobile ke topik 'stream_alerts'
  */
 router.post('/subscribe', async (req, res) => {
   try {
@@ -211,7 +218,7 @@ router.post('/subscribe', async (req, res) => {
 
 /**
  * POST /api/notifications/unsubscribe
- * Public endpoint to unsubscribe a web/mobile FCM token from 'stream_alerts'
+ * Membatalkan langganan FCM token dari topik 'stream_alerts'
  */
 router.post('/unsubscribe', async (req, res) => {
   try {
