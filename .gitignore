@@ -13,3 +13,8 @@ firebase_rtdb*.txt
 build/
 *.sql
 .DS_Store
+
+# Materi presentasi & catatan lokal (tidak dipush ke GitHub)
+MATERI_PRESENTASI_DOCX/
+docs/presentasi_choirul.md
+scratch/
